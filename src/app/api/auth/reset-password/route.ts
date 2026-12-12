@@ -2,19 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/mongodb';
 import PasswordResetToken from '@/models/PasswordResetToken';
 import User from '@/models/User';
-import { MOCK_ADMIN, MOCK_STUDENTS } from '@/lib/mockData';
 import { sendPasswordResetEmail } from '@/lib/mailer';
 import crypto from 'crypto';
 
-// In-memory token store for offline fallback / serverless cache
-interface MemoryToken {
-  email: string;
-  token: string;
-  expiresAt: number;
-  used: boolean;
-}
-
-const memoryTokens = new Map<string, MemoryToken>();
+export const dynamic = 'force-dynamic';
 
 const TOKEN_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -27,7 +18,9 @@ export async function POST(req: NextRequest) {
       process.env.NEXT_PUBLIC_APP_URL ||
       (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
 
-    // 1. REQUEST RESET LINK (Strict verification + Custom Gmail SMTP Dispatch)
+    await connectToDatabase();
+
+    // 1. REQUEST RESET LINK
     if (action === 'request-reset') {
       const normalizedEmail = (email || '').trim().toLowerCase();
       if (!normalizedEmail) {
@@ -37,90 +30,45 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Check if user is registered in Database, Mock Admin, or Mock Students
-      let isRegistered = false;
-      let userFullName = '';
-
-      // 1. Admin Email match
       const adminEmails = [
-        'admin@guitart.com',
-        'ershad@guitart.com',
-        (MOCK_ADMIN.email || '').toLowerCase(),
-        (process.env.ADMIN_DEFAULT_EMAIL || '').toLowerCase(),
-        (process.env.NEXT_PUBLIC_ADMIN_EMAIL || '').toLowerCase(),
+        (process.env.ADMIN_EMAIL || '').toLowerCase().trim(),
+        (process.env.ADMIN_DEFAULT_EMAIL || '').toLowerCase().trim(),
+        (process.env.NEXT_PUBLIC_ADMIN_EMAIL || '').toLowerCase().trim(),
       ].filter(Boolean);
 
-      if (adminEmails.includes(normalizedEmail)) {
-        isRegistered = true;
-        userFullName = MOCK_ADMIN.fullName || 'Ershad Zaman';
-      }
+      const dbUser = await User.findOne({ email: normalizedEmail }).lean();
+      const isRegistered = Boolean(dbUser) || adminEmails.includes(normalizedEmail);
+      const userFullName = dbUser?.fullName || normalizedEmail.split('@')[0];
 
-      // 2. Mock Students match
-      const matchedMockStudent = MOCK_STUDENTS.find((s) => s.email.toLowerCase() === normalizedEmail);
-      if (matchedMockStudent) {
-        isRegistered = true;
-        userFullName = matchedMockStudent.fullName;
-      }
-
-      // 3. MongoDB User match
-      let dbUser = null;
-      try {
-        await connectToDatabase();
-        dbUser = await User.findOne({ email: normalizedEmail });
-        if (dbUser) {
-          isRegistered = true;
-          if (dbUser.fullName) userFullName = dbUser.fullName;
-        }
-      } catch (dbErr) {
-        console.warn('DB user check notice (offline fallback active):', dbErr);
-      }
-
-      // If user is not registered / not signed up, reject request
       if (!isRegistered) {
         return NextResponse.json(
           {
             success: false,
-            error: 'No registered account found with this email address. Please make sure you have signed up first.',
+            error:
+              'No registered account found with this email address. Please make sure you have signed up first.',
           },
           { status: 404 }
         );
       }
 
-      // Generate a secure random token
       const rawToken = crypto.randomBytes(24).toString('hex');
       const expiresAt = new Date(Date.now() + TOKEN_EXPIRY_MS);
 
-      // Save to memory cache
-      memoryTokens.set(rawToken, {
+      await PasswordResetToken.updateMany(
+        { email: normalizedEmail, used: false },
+        { $set: { used: true } }
+      );
+
+      await PasswordResetToken.create({
         email: normalizedEmail,
         token: rawToken,
-        expiresAt: expiresAt.getTime(),
+        expiresAt,
         used: false,
       });
-
-      // Attempt DB save
-      try {
-        await connectToDatabase();
-        // Invalidate older tokens for this email
-        await PasswordResetToken.updateMany(
-          { email: normalizedEmail, used: false },
-          { $set: { used: true } }
-        );
-
-        await PasswordResetToken.create({
-          email: normalizedEmail,
-          token: rawToken,
-          expiresAt,
-          used: false,
-        });
-      } catch (dbErr) {
-        console.warn('DB token save notice (offline fallback active):', dbErr);
-      }
 
       const resetUrl = `/reset-password?token=${rawToken}&email=${encodeURIComponent(normalizedEmail)}`;
       const fullResetUrl = `${baseUrl}${resetUrl}`;
 
-      // Dispatch custom project-themed email via Gmail SMTP
       const mailResult = await sendPasswordResetEmail({
         to: normalizedEmail,
         resetUrl: fullResetUrl,
@@ -148,29 +96,8 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      let tokenData: { email: string; expiresAt: number; used: boolean } | null = null;
-
-      // Check DB first
-      try {
-        await connectToDatabase();
-        const doc = await PasswordResetToken.findOne({ token: rawToken });
-        if (doc) {
-          tokenData = {
-            email: doc.email,
-            expiresAt: new Date(doc.expiresAt).getTime(),
-            used: doc.used,
-          };
-        }
-      } catch (dbErr) {
-        console.warn('DB token verify notice (checking memory fallback):', dbErr);
-      }
-
-      // Check memory fallback if not in DB
-      if (!tokenData && memoryTokens.has(rawToken)) {
-        tokenData = memoryTokens.get(rawToken)!;
-      }
-
-      if (!tokenData) {
+      const doc = await PasswordResetToken.findOne({ token: rawToken }).lean();
+      if (!doc) {
         return NextResponse.json(
           {
             success: false,
@@ -181,7 +108,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      if (tokenData.used) {
+      if (doc.used) {
         return NextResponse.json(
           {
             success: false,
@@ -192,8 +119,9 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const expiresAtMs = new Date(doc.expiresAt).getTime();
       const now = Date.now();
-      if (now > tokenData.expiresAt) {
+      if (now > expiresAtMs) {
         return NextResponse.json(
           {
             success: false,
@@ -205,14 +133,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const remainingSeconds = Math.max(0, Math.floor((tokenData.expiresAt - now) / 1000));
+      const remainingSeconds = Math.max(0, Math.floor((expiresAtMs - now) / 1000));
 
       return NextResponse.json({
         success: true,
         valid: true,
-        email: tokenData.email,
+        email: doc.email,
         remainingSeconds,
-        expiresAt: new Date(tokenData.expiresAt).toISOString(),
+        expiresAt: new Date(expiresAtMs).toISOString(),
       });
     }
 
@@ -236,41 +164,22 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      let tokenData: { email: string; expiresAt: number; used: boolean } | null = null;
-
-      try {
-        await connectToDatabase();
-        const doc = await PasswordResetToken.findOne({ token: rawToken });
-        if (doc) {
-          tokenData = {
-            email: doc.email,
-            expiresAt: new Date(doc.expiresAt).getTime(),
-            used: doc.used,
-          };
-        }
-      } catch (dbErr) {
-        console.warn('DB token check during reset (using memory cache):', dbErr);
-      }
-
-      if (!tokenData && memoryTokens.has(rawToken)) {
-        tokenData = memoryTokens.get(rawToken)!;
-      }
-
-      if (!tokenData) {
+      const doc = await PasswordResetToken.findOne({ token: rawToken });
+      if (!doc) {
         return NextResponse.json(
           { success: false, error: 'Invalid reset link. Please request a new link.' },
           { status: 404 }
         );
       }
 
-      if (tokenData.used) {
+      if (doc.used) {
         return NextResponse.json(
           { success: false, error: 'This reset link has already been used.' },
           { status: 410 }
         );
       }
 
-      if (Date.now() > tokenData.expiresAt) {
+      if (Date.now() > new Date(doc.expiresAt).getTime()) {
         return NextResponse.json(
           {
             success: false,
@@ -280,30 +189,28 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Mark token as used
-      if (memoryTokens.has(rawToken)) {
-        memoryTokens.get(rawToken)!.used = true;
-      }
+      doc.used = true;
+      await doc.save();
 
-      try {
-        await connectToDatabase();
-        await PasswordResetToken.updateOne({ token: rawToken }, { $set: { used: true } });
-
-        // Update user password in DB if user exists
-        const userEmail = normalizedEmail || tokenData.email;
-        if (userEmail) {
-          await User.updateOne(
-            { email: userEmail },
-            { $set: { password: trimmedPassword, updatedAt: new Date() } }
-          );
-        }
-      } catch (dbErr) {
-        console.warn('DB user update notice:', dbErr);
+      const userEmail = (normalizedEmail || doc.email || '').toLowerCase().trim();
+      if (userEmail) {
+        await User.updateOne(
+          { email: userEmail },
+          {
+            $set: {
+              password: trimmedPassword,
+              googleAuthDisabled: true,
+              updatedAt: new Date(),
+            },
+          }
+        );
       }
 
       return NextResponse.json({
         success: true,
-        message: 'Password updated successfully.',
+        googleAuthDisabled: true,
+        message:
+          'Password updated successfully. Please sign in using your email and new password (Continue with Google is now disabled for this account).',
       });
     }
 

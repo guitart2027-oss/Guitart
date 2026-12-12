@@ -14,9 +14,12 @@ import {
   LogOut,
   Music,
   ChevronRight,
-  Store
+  Store,
+  Lock,
 } from 'lucide-react';
 import { BrandIcon } from '@/components/shared/BrandLogo';
+import { UserAvatar } from '@/components/shared/SafeMedia';
+import { isStudentProfileComplete } from '@/lib/utils';
 
 export const StudentSidebar: React.FC = () => {
   const pathname = usePathname();
@@ -40,7 +43,8 @@ export const StudentSidebar: React.FC = () => {
           (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
       )
     : null;
-  const currentSkillLevel = studentInRoster?.level || currentUser?.level || 'Beginner';
+  const currentSkillLevel = studentInRoster?.level || currentUser?.level || '';
+  const profileComplete = mounted ? isStudentProfileComplete(currentUser, users) : true;
 
   const navItems = [
     { name: 'Dashboard', href: '/student/dashboard', icon: LayoutDashboard },
@@ -71,31 +75,50 @@ export const StudentSidebar: React.FC = () => {
       {/* Student Badge Card — Clickable Avatar Section to Edit Profile */}
       {mounted && currentUser && (
         <Link
-          href="/student/profile"
-          className="mx-4 my-4 p-3 rounded-2xl bg-zinc-900/90 border border-zinc-800 hover:border-amber-500/50 hover:bg-zinc-900 transition flex items-center gap-3 group cursor-pointer shadow-md"
-          title="Click avatar section to edit your profile"
+          href={profileComplete ? '/student/profile' : '/student/profile?complete=1'}
+          className={`mx-4 my-4 p-3 rounded-2xl border transition block group cursor-pointer shadow-md ${
+            profileComplete
+              ? 'bg-zinc-900/90 border-zinc-800 hover:border-amber-500/50 hover:bg-zinc-900'
+              : 'bg-zinc-900/95 border-amber-500/35 hover:border-amber-400 hover:bg-zinc-900'
+          }`}
+          title={profileComplete ? 'Click to edit your profile' : 'Complete your profile to unlock lessons'}
         >
-          <img
-            src={
-              currentUser.avatarUrl ||
-              'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80'
-            }
-            alt={currentUser.fullName || 'Student Avatar'}
-            onError={(e) => {
-              (e.target as HTMLImageElement).src =
-                'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80';
-            }}
-            className="w-10 h-10 rounded-xl object-cover border border-amber-500/40 group-hover:border-amber-400 group-hover:scale-105 transition-transform shrink-0"
-          />
-          <div className="overflow-hidden min-w-0">
-            <p className="text-xs font-bold text-white group-hover:text-amber-300 transition-colors truncate">
-              {currentUser.fullName}
-            </p>
-            <p className="text-[11px] text-amber-400 font-mono flex items-center gap-1.5">
-              <span>{currentSkillLevel} Level</span>
-              <span className="text-[9px] text-zinc-500 group-hover:text-amber-400/80 transition">Edit →</span>
-            </p>
+          <div className="flex items-center gap-3">
+            <UserAvatar
+              src={currentUser.avatarUrl}
+              name={currentUser.fullName}
+              className="w-10 h-10 rounded-xl border border-amber-500/40 group-hover:border-amber-400 group-hover:scale-105 transition-transform shrink-0"
+            />
+            <div className="flex-1 min-w-0 space-y-0.5">
+              <p className="text-xs font-bold text-white group-hover:text-amber-300 transition-colors truncate">
+                {currentUser.fullName}
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`text-[11px] font-mono truncate ${
+                    currentSkillLevel ? 'text-amber-400' : 'text-zinc-400'
+                  }`}
+                >
+                  {currentSkillLevel ? `${currentSkillLevel} Level` : 'Level Not Set'}
+                </span>
+                {profileComplete && (
+                  <span className="text-[10px] text-zinc-500 group-hover:text-amber-400 transition shrink-0 whitespace-nowrap">
+                    Edit →
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
+
+          {!profileComplete && (
+            <div className="mt-2.5 w-full py-1.5 px-2.5 rounded-xl bg-amber-500/15 group-hover:bg-amber-500 border border-amber-500/35 text-amber-300 group-hover:text-zinc-950 font-bold text-[11px] transition flex items-center justify-between">
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 group-hover:bg-zinc-950 animate-pulse shrink-0" />
+                <span>Complete Profile</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            </div>
+          )}
         </Link>
       )}
 
@@ -119,7 +142,11 @@ export const StudentSidebar: React.FC = () => {
                 <Icon className={`w-4 h-4 ${isActive ? 'text-amber-400' : 'text-zinc-500'}`} />
                 <span>{item.name}</span>
               </div>
-              {isActive && <ChevronRight className="w-4 h-4 text-amber-400" />}
+              {item.href === '/student/lessons' && !profileComplete ? (
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+              ) : isActive ? (
+                <ChevronRight className="w-4 h-4 text-amber-400" />
+              ) : null}
             </Link>
           );
         })}

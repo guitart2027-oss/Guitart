@@ -6,6 +6,7 @@ import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { ConfirmationModal } from '@/components/shared/ConfirmationModal';
+import { ProductImage } from '@/components/shared/SafeMedia';
 import { formatCurrency } from '@/lib/utils';
 import { Product } from '@/lib/types';
 import { Package, Plus, Search, Edit3, Trash2, CheckCircle2, X, Upload, Loader2, Image as ImageIcon } from 'lucide-react';
@@ -28,10 +29,11 @@ export default function AdminMerchandisePage() {
   const [price, setPrice] = useState<number>(1000);
   const [stock, setStock] = useState<number>(20);
   const [category, setCategory] = useState<'Accessories' | 'Apparel' | 'Learning Material' | 'Guitars'>('Accessories');
-  const [imageUrl, setImageUrl] = useState('https://images.unsplash.com/photo-1550985616-10810253b84d?auto=format&fit=crop&w=600&q=80');
+  const [imageUrl, setImageUrl] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isDeletingImage, setIsDeletingImage] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -41,7 +43,7 @@ export default function AdminMerchandisePage() {
     setPrice(1000);
     setStock(20);
     setCategory('Accessories');
-    setImageUrl('https://images.unsplash.com/photo-1550985616-10810253b84d?auto=format&fit=crop&w=600&q=80');
+    setImageUrl('');
     setIsActive(true);
     setUploadError('');
     setEditingProduct(null);
@@ -97,34 +99,34 @@ export default function AdminMerchandisePage() {
     setIsModalOpen(true);
   };
 
-  const handleSubmitForm = (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !price) return;
+    if (!name.trim() || !price || isSaving || isUploadingImage) return;
 
-    if (editingProduct) {
-      updateProduct(editingProduct.id, {
-        name,
-        description,
-        price: Number(price),
-        stock: Number(stock),
-        category,
-        images: [imageUrl],
-        isActive,
-      });
-    } else {
-      createProduct({
-        name,
-        description,
-        price: Number(price),
-        stock: Number(stock),
-        category,
-        images: [imageUrl],
-        isActive,
-      });
+    setIsSaving(true);
+    const cleanImages = imageUrl.trim() ? [imageUrl.trim()] : [];
+    const payload = {
+      name: name.trim(),
+      description: description.trim(),
+      price: Number(price),
+      stock: Number(stock),
+      category,
+      images: cleanImages,
+      isActive,
+    };
+
+    try {
+      const res = editingProduct
+        ? await updateProduct(editingProduct.id, payload)
+        : await createProduct(payload);
+
+      if (res.success) {
+        setIsModalOpen(false);
+        resetForm();
+      }
+    } finally {
+      setIsSaving(false);
     }
-
-    setIsModalOpen(false);
-    resetForm();
   };
 
   const filteredProducts = products.filter((p) => {
@@ -212,11 +214,9 @@ export default function AdminMerchandisePage() {
                     <tr key={p.id} className="hover:bg-zinc-800/40 transition">
                       <td className="py-4 px-4 min-w-[220px]">
                         <div className="flex items-center gap-3">
-                          <img
-                            src={p.images[0]}
-                            alt={p.name}
-                            className="w-10 h-10 rounded-xl object-cover bg-zinc-950 border border-zinc-800 shrink-0"
-                          />
+                          <div className="w-10 h-10 rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 shrink-0">
+                            <ProductImage src={p.images?.[0]} alt={p.name} compact />
+                          </div>
                           <div>
                             <p className="font-bold text-white leading-snug">{p.name}</p>
                             <p className="text-[10px] text-zinc-400 line-clamp-1">{p.description}</p>
@@ -388,17 +388,9 @@ export default function AdminMerchandisePage() {
                 </div>
 
                 <div className="flex items-center gap-3">
-                  {imageUrl ? (
-                    <img
-                      src={imageUrl}
-                      alt="Preview"
-                      className="w-12 h-12 rounded-lg object-cover border border-zinc-700 shrink-0 bg-zinc-900"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center text-zinc-600 shrink-0">
-                      <ImageIcon className="w-5 h-5" />
-                    </div>
-                  )}
+                  <div className="w-12 h-12 rounded-lg overflow-hidden border border-zinc-700 shrink-0 bg-zinc-950">
+                    <ProductImage src={imageUrl} alt="Preview" compact />
+                  </div>
                   <input
                     type="text"
                     value={imageUrl}
@@ -436,9 +428,10 @@ export default function AdminMerchandisePage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs shadow-lg"
+                  disabled={isSaving || isUploadingImage}
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs shadow-lg cursor-pointer disabled:opacity-50"
                 >
-                  {editingProduct ? 'Save Changes' : 'Create Product'}
+                  {isSaving ? 'Saving...' : editingProduct ? 'Save Changes' : 'Create Product'}
                 </button>
               </div>
             </form>

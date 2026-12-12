@@ -5,16 +5,32 @@ import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { Play, Sparkles, ArrowRight, Music, Award, Users, BookOpen, X } from 'lucide-react';
 import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+  hasRichCmsFormatting,
+} from '@/lib/cmsFormatting';
 
 export const HeroSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
   const { adminName, cmsSections } = useStore();
   const [isVideoOpen, setIsVideoOpen] = useState(false);
 
   const sectionData = data || cmsSections.find((s) => s.id === 'sec-hero');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'center');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'hero');
+  const defaultHighlight = style?.highlightColor || 'amber';
+
   const rawTitle = sectionData?.title || `Unlock Virtuosic Guitar Mastery with ${adminName}`;
   const title = rawTitle.replace(/Ershad Zaman/g, adminName);
-  const rawSubtitle = sectionData?.subtitle || 'Structured video lessons, custom tab notation, and one-on-one mentorship tailored for acoustic & electric guitarists.';
-  const subtitle = rawSubtitle.replace(/Ershad Zaman/g, adminName);
+  const rawSubtitle =
+    sectionData?.subtitle ||
+    'Structured video lessons, custom tab notation, and one-on-one mentorship tailored for acoustic & electric guitarists.';
+  const rawContent = sectionData?.content || '';
   const buttonText = sectionData?.buttonText || 'Explore Curriculum';
   let buttonLink = sectionData?.buttonLink || '#curriculum';
 
@@ -26,13 +42,34 @@ export const HeroSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
     buttonLink = '#curriculum';
   }
 
+  const useCustomTitleFormatting = hasRichCmsFormatting(title);
+  const flexAlign =
+    style?.textAlign === 'left'
+      ? 'sm:justify-start'
+      : style?.textAlign === 'right'
+      ? 'sm:justify-end'
+      : 'sm:justify-center';
+
   return (
     <section className="relative min-h-[90vh] flex items-center justify-center overflow-hidden pt-12 pb-20 border-b border-zinc-800/80">
+      {/* Optional CMS Hero Background Image */}
+      {sectionData?.imageUrl && sectionData.imageUrl.trim().length > 0 && (
+        <>
+          <img
+            src={sectionData.imageUrl}
+            alt="Guitart Hero Backdrop"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-zinc-950/75 via-zinc-950/80 to-zinc-950 pointer-events-none" />
+        </>
+      )}
+
       {/* Background ambient lighting */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[350px] bg-amber-500/10 rounded-full blur-[140px] pointer-events-none" />
       <div className="absolute inset-0 subtle-fret-bg opacity-40 pointer-events-none" />
 
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-8 z-10">
+      <div className={`relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 z-10 ${alignClass}`}>
         {/* Top pill */}
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-zinc-900/90 border border-amber-500/30 text-xs font-medium text-amber-300 shadow-xl gold-glow animate-fade-in">
           <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -40,8 +77,18 @@ export const HeroSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
         </div>
 
         {/* Main Editorial Headline */}
-        <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black text-white tracking-tight max-w-5xl mx-auto leading-[1.1]">
-          {title.includes(adminName) ? (
+        <h1
+          className={`${titleScaleClass} ${titleFontClass} font-black text-white tracking-tight max-w-5xl ${
+            style?.textAlign === 'left' ? '' : style?.textAlign === 'right' ? 'ml-auto' : 'mx-auto'
+          } leading-[1.1]`}
+        >
+          {useCustomTitleFormatting ? (
+            <RichCmsText
+              text={rawTitle}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
+          ) : title.includes(adminName) ? (
             <>
               {title.split(adminName)[0]}
               <span className="bg-gradient-to-r from-amber-200 via-amber-400 to-amber-500 bg-clip-text text-transparent underline decoration-amber-500/40 decoration-4">
@@ -55,12 +102,35 @@ export const HeroSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
         </h1>
 
         {/* Subtitle */}
-        <p className="text-lg sm:text-xl text-zinc-300 max-w-3xl mx-auto font-light leading-relaxed">
-          {subtitle}
+        <p
+          className={`text-lg sm:text-xl text-zinc-300 max-w-3xl ${
+            style?.textAlign === 'left' ? '' : style?.textAlign === 'right' ? 'ml-auto' : 'mx-auto'
+          } font-light leading-relaxed ${bodyFontClass}`}
+        >
+          <RichCmsText
+            text={rawSubtitle}
+            defaultHighlight={defaultHighlight}
+            replaceAdminName={adminName}
+          />
         </p>
 
+        {/* Optional CMS Body Copy */}
+        {rawContent.trim().length > 0 && (
+          <p
+            className={`text-sm sm:text-base text-zinc-400 max-w-2xl ${
+              style?.textAlign === 'left' ? '' : style?.textAlign === 'right' ? 'ml-auto' : 'mx-auto'
+            } leading-relaxed whitespace-pre-line ${bodyFontClass}`}
+          >
+            <RichCmsText
+              text={rawContent}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
+          </p>
+        )}
+
         {/* Action Buttons */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
+        <div className={`flex flex-col sm:flex-row items-center justify-center ${flexAlign} gap-4 pt-4`}>
           <Link
             href={buttonLink}
             className="w-full sm:w-auto px-8 py-4 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-extrabold text-base transition shadow-xl shadow-amber-950/60 flex items-center justify-center gap-2 group cursor-pointer"

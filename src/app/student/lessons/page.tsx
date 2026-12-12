@@ -7,24 +7,49 @@ import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { EmptyState } from '@/components/shared/EmptyState';
-import { Search, BookOpen, Play, Clock, Headphones, FileText, Phone } from 'lucide-react';
-import { isValidMobile, isLessonUnlockedForStudent } from '@/lib/utils';
+import { LessonThumbnail } from '@/components/shared/SafeMedia';
+import { ProfileCompletionGate } from '@/components/shared/ProfileCompletionGate';
+import { Search, BookOpen, Play, Clock, Headphones, FileText } from 'lucide-react';
+import { getStudentProfileCompletion, isLessonUnlockedForStudent, getStudentIdentifiers } from '@/lib/utils';
 
 function StudentLessonsContent() {
-  const { lessons, users, currentUser, lessonAccess, lessonProgress } = useStore();
+  const {
+    lessons,
+    users,
+    currentUser,
+    lessonAccess,
+    lessonProgress,
+    refreshLessons,
+    refreshLessonAccess,
+    refreshLessonProgress,
+  } = useStore();
   const searchParams = useSearchParams();
   const filterType = searchParams.get('type');
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    refreshLessons();
+    refreshLessonAccess();
+    refreshLessonProgress();
+  }, [refreshLessons, refreshLessonAccess, refreshLessonProgress]);
 
-  const studentId = currentUser?.id || '';
-  const hasValidMobile = mounted ? isValidMobile(currentUser?.mobile || '') : true;
+  const studentIdentifiers = getStudentIdentifiers(currentUser, users);
+  const profileCompletion = mounted
+    ? getStudentProfileCompletion(currentUser, users)
+    : { isComplete: true, missingFields: [] };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLevel, setSelectedLevel] = useState<string>('All');
+
+  // Hard gate: students must complete all required profile info before viewing any lessons
+  if (mounted && currentUser?.role === 'student' && !profileCompletion.isComplete) {
+    return (
+      <div className="px-6 py-4">
+        <ProfileCompletionGate missingFields={profileCompletion.missingFields} />
+      </div>
+    );
+  }
 
   // Filter lessons - Only unlocked lessons are visible to the student
   const filteredLessons = lessons.filter((lesson) => {
@@ -53,34 +78,6 @@ function StudentLessonsContent() {
 
   return (
     <div className="px-6 space-y-6">
-      {/* Missing Mobile Number Warning Banner */}
-      {!hasValidMobile && currentUser?.role === 'student' && (
-        <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl animate-fade-in">
-          <div className="flex items-center gap-3.5">
-            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 shrink-0">
-              <Phone className="w-5 h-5 animate-pulse" />
-            </div>
-            <div>
-              <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                <span>11-Digit Mobile Contact Number Required</span>
-                <span className="px-2 py-0.5 rounded-md bg-amber-500 text-zinc-950 font-mono text-[10px] font-black uppercase">
-                  Action Required
-                </span>
-              </h4>
-              <p className="text-xs text-zinc-300 mt-0.5 leading-relaxed">
-                You must update your 11-digit mobile number in your profile before you can visit and practice lessons.
-              </p>
-            </div>
-          </div>
-
-          <Link
-            href="/student/profile"
-            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs transition shrink-0 whitespace-nowrap shadow-md hover:scale-105 active:scale-95"
-          >
-            Update Mobile in Profile →
-          </Link>
-        </div>
-      )}
       {/* Search & Toolbar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 p-4 rounded-2xl bg-zinc-900 border border-zinc-800">
         {/* Search bar */}
@@ -130,7 +127,7 @@ function StudentLessonsContent() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredLessons.map((lesson) => {
             const prog = lessonProgress.find(
-              (lp) => lp.studentId === studentId && lp.lessonId === lesson.id
+              (lp) => studentIdentifiers.includes(lp.studentId) && lp.lessonId === lesson.id
             );
             const lessonStatus = prog?.status || 'Unlocked';
 
@@ -142,9 +139,10 @@ function StudentLessonsContent() {
                 <div>
                   {/* Thumbnail */}
                   <div className="relative aspect-video overflow-hidden bg-zinc-950">
-                    <img
-                      src={lesson.thumbnail}
-                      alt={lesson.title}
+                    <LessonThumbnail
+                      thumbnail={lesson.thumbnail}
+                      videoUrl={lesson.videoUrl}
+                      title={lesson.title}
                       className="w-full h-full object-cover"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-black/20 to-transparent" />
@@ -204,22 +202,12 @@ function StudentLessonsContent() {
                 </div>
 
                 <div className="p-6 pt-0">
-                  {!hasValidMobile && currentUser?.role === 'student' ? (
-                    <Link
-                      href="/student/profile"
-                      className="w-full py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold text-xs text-center transition flex items-center justify-center gap-1.5 shadow-sm"
-                    >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>Add Mobile to Visit Lesson →</span>
-                    </Link>
-                  ) : (
-                    <Link
-                      href={`/student/lessons/${lesson.id}`}
-                      className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs text-center transition block shadow-md shadow-amber-950/40"
-                    >
-                      Watch & Practice Lesson →
-                    </Link>
-                  )}
+                  <Link
+                    href={`/student/lessons/${lesson.id}`}
+                    className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs text-center transition block shadow-md shadow-amber-950/40"
+                  >
+                    Watch & Practice Lesson →
+                  </Link>
                 </div>
               </div>
             );

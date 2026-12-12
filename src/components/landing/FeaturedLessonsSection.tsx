@@ -4,30 +4,70 @@ import React from 'react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { LessonThumbnail } from '@/components/shared/SafeMedia';
 import { Play, Clock, Sparkles, CheckCircle2 } from 'lucide-react';
+import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
-export const FeaturedLessonsSection: React.FC = () => {
-  const { lessons } = useStore();
+export const FeaturedLessonsSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
+  const { lessons, cmsSections, adminName } = useStore();
+  const sectionData = data || cmsSections.find((s) => s.id === 'sec-featured');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'left');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
 
-  // Filter lessons that have been specifically ticked by admin to publish on homepage
-  const publicLessons = lessons.filter((l) => l.isPublic);
-  // Fallback if none ticked yet: show the first introductory lesson
-  const featured = publicLessons.length > 0 ? publicLessons : lessons.filter((l) => l.lessonNumber === 1);
+  const rawSubtitle = sectionData?.subtitle || 'Public Masterclass Previews';
+  const rawTitle = sectionData?.title || 'Featured Academy ==[gradient]Lessons==';
+  const rawContent =
+    sectionData?.content ||
+    'Explore publicly unlocked curriculum lessons. Watch high-definition video masterclasses, stream audio practice tracks, and download professional TABs for free.';
+
+  // Strictly show ONLY lessons explicitly published by Admin for public homepage preview
+  const featured = lessons.filter((l) => Boolean(l.isPublic));
+
+  const headerPosClass =
+    style?.textAlign === 'center'
+      ? 'mx-auto'
+      : style?.textAlign === 'right'
+      ? 'ml-auto'
+      : '';
 
   return (
     <section id="lessons" className="py-24 bg-zinc-950 border-b border-zinc-800/80 scroll-mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="mb-16">
-          <div className="space-y-3 max-w-2xl">
+          <div className={`space-y-3 max-w-2xl ${alignClass} ${headerPosClass}`}>
             <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Public Masterclass Previews</span>
+              <span>
+                <RichCmsText
+                  text={rawSubtitle}
+                  defaultHighlight={defaultHighlight}
+                  replaceAdminName={adminName}
+                />
+              </span>
             </div>
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-              Featured Academy <span className="text-amber-400">Lessons</span>
+            <h2 className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight`}>
+              <RichCmsText
+                text={rawTitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </h2>
-            <p className="text-zinc-400 text-base">
-              Explore publicly unlocked curriculum lessons. Watch high-definition video masterclasses, stream audio practice tracks, and download professional TABs for free.
+            <p className={`text-zinc-400 text-base whitespace-pre-line ${bodyFontClass}`}>
+              <RichCmsText
+                text={rawContent}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </p>
           </div>
         </div>
@@ -53,10 +93,11 @@ export const FeaturedLessonsSection: React.FC = () => {
               >
                 <div>
                   {/* Thumbnail Container */}
-                  <div className="relative aspect-video overflow-hidden">
-                    <img
-                      src={lesson.thumbnail}
-                      alt={lesson.title}
+                  <div className="relative aspect-video overflow-hidden bg-zinc-950">
+                    <LessonThumbnail
+                      thumbnail={lesson.thumbnail}
+                      videoUrl={lesson.videoUrl}
+                      title={lesson.title}
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent" />

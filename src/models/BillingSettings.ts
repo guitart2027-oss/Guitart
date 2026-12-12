@@ -13,6 +13,7 @@ export interface IBillingSettingsDocument extends Document {
   academyPhone?: string;
   address?: string;
   socialLinks?: any[];
+  legalPolicies?: any;
   updatedAt: Date;
 }
 
@@ -71,6 +72,7 @@ const BillingSettingsSchema = new Schema<IBillingSettingsDocument>(
     academyPhone: { type: String, default: '+880 1711-000000' },
     address: { type: String, default: 'Banani, Dhaka-1213, Bangladesh' },
     socialLinks: { type: Array, default: [] },
+    legalPolicies: { type: Schema.Types.Mixed, default: null },
   },
   { timestamps: true, strict: false }
 );

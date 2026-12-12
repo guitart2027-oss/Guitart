@@ -17,6 +17,8 @@ export interface User {
   mobile: string;
   dateOfBirth?: string;
   level?: StudentLevel;
+  levelLocked?: boolean;
+  googleAuthDisabled?: boolean;
   registrationDate: string;
   status: UserStatus;
   avatarUrl?: string;
@@ -132,6 +134,19 @@ export interface Order {
   notes?: string;
 }
 
+export type CmsFontKey = 'sans' | 'display' | 'editorial' | 'stage' | 'classic' | 'mono';
+export type CmsHighlightColor = 'amber' | 'gradient' | 'emerald' | 'sky' | 'rose' | 'violet';
+export type CmsTextAlign = 'left' | 'center' | 'right';
+export type CmsTitleScale = 'sm' | 'md' | 'lg' | 'xl';
+
+export interface CmsTypographyStyle {
+  titleFont?: CmsFontKey;
+  bodyFont?: CmsFontKey;
+  highlightColor?: CmsHighlightColor;
+  textAlign?: CmsTextAlign;
+  titleScale?: CmsTitleScale;
+}
+
 export interface HomepageSection {
   id: string;
   title: string;
@@ -142,6 +157,8 @@ export interface HomepageSection {
   buttonLink?: string;
   enabled: boolean;
   order: number;
+  style?: CmsTypographyStyle;
+  updatedAt?: string;
 }
 
 export interface PolicyPageContent {
@@ -149,6 +166,7 @@ export interface PolicyPageContent {
   subtitle: string;
   lastUpdated: string;
   content: string;
+  style?: CmsTypographyStyle;
 }
 
 export interface LegalPolicies {

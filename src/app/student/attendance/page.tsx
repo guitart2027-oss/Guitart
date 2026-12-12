@@ -1,20 +1,38 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { EmptyState } from '@/components/shared/EmptyState';
-import { formatDate } from '@/lib/utils';
-import { CalendarCheck, CheckCircle2, XCircle, Clock, AlertCircle, Calendar } from 'lucide-react';
+import { formatDate, getStudentIdentifiers } from '@/lib/utils';
+import { CalendarCheck, Calendar, RefreshCw } from 'lucide-react';
 
 export default function StudentAttendancePage() {
-  const { attendance, currentUser, adminName } = useStore();
+  const { attendance, users, currentUser, adminName, refreshAttendance } = useStore();
+  const [isSyncing, setIsSyncing] = useState(false);
 
-  const studentId = currentUser?.id || '';
+  useEffect(() => {
+    refreshAttendance();
+  }, [refreshAttendance]);
 
-  // Filter attendance for student
-  const studentAtt = studentId ? attendance.filter((a) => a.studentId === studentId) : [];
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    try {
+      await refreshAttendance();
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const studentIdentifiers = getStudentIdentifiers(currentUser, users);
+
+  // Filter attendance strictly for the logged-in student, newest session first
+  const studentAtt = currentUser
+    ? attendance
+        .filter((a) => studentIdentifiers.includes(a.studentId))
+        .sort((a, b) => b.date.localeCompare(a.date))
+    : [];
 
   const totalSessions = studentAtt.length;
   const present = studentAtt.filter((a) => a.status === 'Present').length;
@@ -22,7 +40,7 @@ export default function StudentAttendancePage() {
   const absent = studentAtt.filter((a) => a.status === 'Absent').length;
   const excused = studentAtt.filter((a) => a.status === 'Excused').length;
 
-  const attendanceRate = totalSessions > 0 ? Math.round(((present + late) / totalSessions) * 100) : 100;
+  const attendanceRate = totalSessions > 0 ? Math.round(((present + late) / totalSessions) * 100) : 0;
 
   return (
     <div className="space-y-8">
@@ -77,10 +95,21 @@ export default function StudentAttendancePage() {
 
         {/* Attendance Table */}
         <div className="p-6 rounded-3xl bg-zinc-900 border border-zinc-800 space-y-4 shadow-xl">
-          <h3 className="text-lg font-bold text-white flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-amber-400" />
-            <span>Attendance History Log</span>
-          </h3>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-amber-400" />
+              <span>Attendance History Log ({studentAtt.length})</span>
+            </h3>
+            <button
+              type="button"
+              onClick={handleManualSync}
+              disabled={isSyncing}
+              className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 hover:border-amber-500/40 text-zinc-300 hover:text-amber-400 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
+            </button>
+          </div>
 
           {studentAtt.length === 0 ? (
             <EmptyState

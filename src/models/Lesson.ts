@@ -28,11 +28,11 @@ const LessonSchema = new Schema<ILessonDocument>(
       required: true,
     },
     lessonNumber: { type: Number, required: true },
-    videoUrl: { type: String, required: true },
-    audioUrl: { type: String, default: '' },
-    tabFileUrl: { type: String, default: '' },
+    videoUrl: { type: String, default: '', trim: true },
+    audioUrl: { type: String, default: '', trim: true },
+    tabFileUrl: { type: String, default: '', trim: true },
     tabPreviewText: { type: String, default: '' },
-    thumbnail: { type: String, required: true },
+    thumbnail: { type: String, default: '', trim: true },
     durationMinutes: { type: Number, required: true, default: 30 },
     instructorNotes: { type: String, default: '' },
     isPublic: { type: Boolean, default: false },
@@ -42,6 +42,11 @@ const LessonSchema = new Schema<ILessonDocument>(
 
 LessonSchema.index({ level: 1 });
 LessonSchema.index({ lessonNumber: 1 });
+
+// Refresh model in dev/hot-reload so optional videoUrl/thumbnail schema changes apply immediately
+if (mongoose.models.Lesson) {
+  delete (mongoose.models as any).Lesson;
+}
 
 const Lesson: Model<ILessonDocument> =
   mongoose.models.Lesson || mongoose.model<ILessonDocument>('Lesson', LessonSchema);

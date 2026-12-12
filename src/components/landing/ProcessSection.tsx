@@ -1,7 +1,32 @@
+'use client';
+
 import React from 'react';
 import { Pickaxe, Music2, Flame, Trophy } from 'lucide-react';
+import { useStore } from '@/context/StoreContext';
+import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
-export const ProcessSection: React.FC = () => {
+export const ProcessSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
+  const { adminName, cmsSections } = useStore();
+  const sectionData = data || cmsSections.find((s) => s.id === 'sec-process');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'center');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
+
+  const rawSubtitle = sectionData?.subtitle || 'Curriculum Roadmap';
+  const rawTitle = sectionData?.title || 'The 4-Stage Path to ==[gradient]Guitar Virtuosity==';
+  const rawContent =
+    sectionData?.content ||
+    'Every lesson is structured to build upon the last. Clear benchmarks ensure you never feel lost or overwhelmed.';
+
   const steps = [
     {
       number: '01',
@@ -33,21 +58,40 @@ export const ProcessSection: React.FC = () => {
     },
   ];
 
+  const headerPosClass =
+    style?.textAlign === 'left'
+      ? ''
+      : style?.textAlign === 'right'
+      ? 'ml-auto'
+      : 'mx-auto';
+
   return (
     <section id="curriculum" className="py-24 bg-zinc-950 border-b border-zinc-800/80 scroll-mt-20 relative">
       {/* Anchor for backwards compatibility with #process */}
       <div id="process" className="absolute -top-24 left-0" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center space-y-4 max-w-3xl mx-auto mb-16">
+        <div className={`${alignClass} space-y-4 max-w-3xl ${headerPosClass} mb-16`}>
           <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
-            Curriculum Roadmap
+            <RichCmsText
+              text={rawSubtitle}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
           </div>
-          <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-            The 4-Stage Path to <span className="text-amber-400">Guitar Virtuosity</span>
+          <h2 className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight`}>
+            <RichCmsText
+              text={rawTitle}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
           </h2>
-          <p className="text-zinc-400 text-base">
-            Every lesson is structured to build upon the last. Clear benchmarks ensure you never feel lost or overwhelmed.
+          <p className={`text-zinc-400 text-base whitespace-pre-line ${bodyFontClass}`}>
+            <RichCmsText
+              text={rawContent}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
           </p>
         </div>
 

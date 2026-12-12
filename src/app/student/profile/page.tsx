@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 import { StudentLevel } from '@/lib/types';
 import {
   User,
@@ -32,7 +34,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { uploadImageToCloudinary, deleteImageFromCloudinary, isCloudinaryUrl } from '@/lib/uploadClient';
-import { isValidMobile, cleanMobileNumber } from '@/lib/utils';
+import { isValidMobile, cleanMobileNumber, getStudentProfileCompletion } from '@/lib/utils';
 
 const LEVEL_OPTIONS: {
   id: StudentLevel;
@@ -69,9 +71,7 @@ export default function StudentProfilePage() {
   const [fullName, setFullName] = useState('');
   const [mobile, setMobile] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
-  const [avatarUrl, setAvatarUrl] = useState(
-    'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80'
-  );
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [showUrlInput, setShowUrlInput] = useState(false);
 
@@ -95,7 +95,13 @@ export default function StudentProfilePage() {
           (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
       )
     : null;
-  const currentSkillLevel = currentStudentInRoster?.level || currentUser?.level || 'Beginner';
+  const currentSkillLevel = currentStudentInRoster?.level || currentUser?.level || '';
+  const isLevelLocked = Boolean(currentStudentInRoster?.levelLocked ?? currentUser?.levelLocked);
+  const canSelectInitialLevel = currentUser?.role === 'student' && !isLevelLocked;
+  const [selectedLevel, setSelectedLevel] = useState<StudentLevel | ''>('');
+  const profileCompletion = mounted
+    ? getStudentProfileCompletion(currentUser, users)
+    : { isComplete: true, missingFields: [] };
 
   const isInitializedRef = useRef(false);
 
@@ -110,10 +116,17 @@ export default function StudentProfilePage() {
       setFullName(currentUser.fullName || '');
       setMobile(currentUser.mobile || '');
       setDateOfBirth(currentUser.dateOfBirth || '');
-      if (currentUser.avatarUrl) setAvatarUrl(currentUser.avatarUrl);
+      setAvatarUrl(currentUser.avatarUrl || '');
+      if (currentUser.level) setSelectedLevel(currentUser.level);
       isInitializedRef.current = true;
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    if (currentSkillLevel && isLevelLocked) {
+      setSelectedLevel(currentSkillLevel as StudentLevel);
+    }
+  }, [currentSkillLevel, isLevelLocked]);
 
   // Handle direct Cloudinary image upload (No local fallback)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -152,8 +165,9 @@ export default function StudentProfilePage() {
       if (isCloudinaryUrl(avatarUrl)) {
         await deleteImageFromCloudinary(avatarUrl);
       }
-      setAvatarUrl('https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80');
-      setProfileSuccessMsg('Photo removed from Cloudinary! ✨ Click "Save Profile Changes" to save.');
+      setAvatarUrl('');
+      await updateProfile({ avatarUrl: '' });
+      setProfileSuccessMsg('Photo removed and profile synced with MongoDB! ✨');
     } catch (err: any) {
       setProfileErrorMsg(err?.message || 'Failed to delete photo from Cloudinary.');
     } finally {
@@ -175,6 +189,12 @@ export default function StudentProfilePage() {
     setProfileSuccessMsg('');
     setProfileErrorMsg('');
 
+    const trimmedName = fullName.trim();
+    if (trimmedName.length < 2) {
+      setProfileErrorMsg('Please enter your full name (at least 2 characters).');
+      return;
+    }
+
     const cleaned = cleanMobileNumber(mobile);
     if (!cleaned) {
       setProfileErrorMsg('Mobile contact number is required to access your student account & lessons.');
@@ -186,20 +206,31 @@ export default function StudentProfilePage() {
       return;
     }
 
+    const trimmedDob = dateOfBirth.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDob)) {
+      setProfileErrorMsg('Date of birth is required to complete your student profile and unlock lessons.');
+      return;
+    }
+
+    if (canSelectInitialLevel && !selectedLevel) {
+      setProfileErrorMsg('Please choose your starting Guitar Skill Level (one-time selection).');
+      return;
+    }
+
     setIsSavingProfile(true);
 
     try {
       const res = await updateProfile({
-        fullName: fullName.trim(),
+        fullName: trimmedName,
         mobile: cleaned,
-        dateOfBirth,
+        dateOfBirth: trimmedDob,
         avatarUrl,
+        ...(canSelectInitialLevel && selectedLevel ? { level: selectedLevel } : {}),
       });
 
       if (res.success) {
         setMobile(cleaned);
-        setProfileSuccessMsg('Profile details and avatar updated successfully! ✨');
-        setTimeout(() => setProfileSuccessMsg(''), 4000);
+        setProfileSuccessMsg('Profile completed & synced with database! You can now view and start your unlocked lessons. ✨');
       } else {
         setProfileErrorMsg(res.error || 'Failed to update profile.');
       }
@@ -239,6 +270,32 @@ export default function StudentProfilePage() {
       />
 
       <div className="px-6 space-y-8 max-w-4xl mx-auto">
+        {/* Mandatory Profile Completion Notice */}
+        {mounted && currentUser?.role === 'student' && !profileCompletion.isComplete && (
+          <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl animate-fade-in">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/30 shrink-0 mt-0.5">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                  <span>Complete Your Profile Info to View Lessons</span>
+                  <span className="px-2 py-0.5 rounded-md bg-amber-500 text-zinc-950 font-mono text-[10px] font-black uppercase">
+                    Required
+                  </span>
+                </h3>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  Please fill in the missing required fields below and click <strong>Save Profile Changes</strong>. Lessons stay locked until your profile is complete:{' '}
+                  <span className="text-amber-300 font-semibold">
+                    {profileCompletion.missingFields.join(', ')}
+                  </span>
+                  .
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Profile Card Form */}
         <form
           onSubmit={handleProfileSave}
@@ -268,17 +325,10 @@ export default function StudentProfilePage() {
             <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
               {/* Avatar Preview */}
               <div className="relative group shrink-0">
-                <img
-                  src={
-                    avatarUrl ||
-                    'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80'
-                  }
-                  alt={fullName || 'Student Avatar'}
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src =
-                      'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80';
-                  }}
-                  className="w-24 h-24 rounded-2xl object-cover border-2 border-amber-500/50 shadow-xl shadow-amber-950/30 group-hover:border-amber-400 transition"
+                <UserAvatar
+                  src={avatarUrl}
+                  name={fullName || currentUser?.fullName}
+                  className="w-24 h-24 rounded-2xl border-2 border-amber-500/50 shadow-xl shadow-amber-950/30 group-hover:border-amber-400 transition"
                 />
                 <button
                   type="button"
@@ -373,9 +423,19 @@ export default function StudentProfilePage() {
           </div>
 
           {profileSuccessMsg && (
-            <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-              <span>{profileSuccessMsg}</span>
+            <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>{profileSuccessMsg}</span>
+              </div>
+              {profileCompletion.isComplete && (
+                <Link
+                  href="/student/lessons"
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs transition shrink-0 text-center"
+                >
+                  Start My Lessons →
+                </Link>
+              )}
             </div>
           )}
 
@@ -470,7 +530,7 @@ export default function StudentProfilePage() {
 
               <div className="space-y-1.5">
                 <label className="block text-zinc-300 font-mono font-bold uppercase tracking-wider">
-                  Date of Birth
+                  Date of Birth <span className="text-amber-400">*</span>
                 </label>
                 <div className="relative group">
                   <Calendar className="w-4 h-4 text-zinc-400 group-focus-within:text-amber-400 absolute left-3.5 top-3.5 transition-colors" />
@@ -478,28 +538,100 @@ export default function StudentProfilePage() {
                     type="date"
                     value={dateOfBirth}
                     onChange={(e) => setDateOfBirth(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-950/90 border border-zinc-700/80 text-white font-medium text-sm focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25 transition shadow-inner [color-scheme:dark]"
+                    required
+                    className={`w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-950/90 border text-white font-medium text-sm focus:outline-none transition shadow-inner [color-scheme:dark] ${
+                      !dateOfBirth
+                        ? 'border-amber-500/60 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25'
+                        : 'border-zinc-700/80 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25'
+                    }`}
                   />
                 </div>
               </div>
             </div>
 
-            {/* Guitar Skill Level (Strictly Admin-Controlled) */}
+            {/* Guitar Skill Level (1st-time user choice, then strictly Admin-Controlled) */}
             <div className="space-y-3 pt-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between flex-wrap gap-2">
                 <label className="block text-zinc-300 font-mono font-bold uppercase tracking-wider flex items-center gap-1.5">
                   <Award className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Guitar Skill Level Classification</span>
+                  <span>
+                    Guitar Skill Level Classification{' '}
+                    {canSelectInitialLevel && <span className="text-amber-400">*</span>}
+                  </span>
                 </label>
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-mono font-medium">
-                  <Lock className="w-3 h-3 text-amber-400" />
-                  <span>Admin Controlled</span>
-                </div>
+                {canSelectInitialLevel ? (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-mono font-bold">
+                    <Sparkles className="w-3 h-3 text-amber-400" />
+                    <span>Select Once (1st Time)</span>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-mono font-medium">
+                    <Lock className="w-3 h-3 text-amber-400" />
+                    <span>Admin Controlled</span>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {LEVEL_OPTIONS.map((opt) => {
-                  const isCurrent = currentSkillLevel.toLowerCase() === opt.id.toLowerCase();
+                  const activeValue = canSelectInitialLevel ? selectedLevel : currentSkillLevel;
+                  const isCurrent = activeValue.toLowerCase() === opt.id.toLowerCase();
+
+                  if (canSelectInitialLevel) {
+                    return (
+                      <button
+                        type="button"
+                        key={opt.id}
+                        onClick={() => {
+                          setSelectedLevel(opt.id);
+                          if (profileErrorMsg) setProfileErrorMsg('');
+                        }}
+                        className={`p-4 rounded-2xl border text-left transition-all relative flex flex-col justify-between cursor-pointer ${
+                          isCurrent
+                            ? 'bg-amber-500/15 border-amber-500 text-white shadow-lg shadow-amber-950/40 ring-1 ring-amber-500/60'
+                            : 'bg-zinc-950/80 border-zinc-700/80 text-zinc-300 hover:border-amber-500/50 hover:bg-zinc-900'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <span
+                            className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-md uppercase tracking-wider ${
+                              isCurrent
+                                ? 'bg-amber-500 text-zinc-950 font-black'
+                                : 'bg-zinc-800 text-zinc-400'
+                            }`}
+                          >
+                            {opt.badge}
+                          </span>
+                          {isCurrent ? (
+                            <div className="w-4 h-4 rounded-full bg-amber-500 text-zinc-950 flex items-center justify-center shadow-sm">
+                              <Check className="w-3 h-3 stroke-[3]" />
+                            </div>
+                          ) : (
+                            <div className="w-4 h-4 rounded-full border border-zinc-600" />
+                          )}
+                        </div>
+
+                        <div>
+                          <div
+                            className={`text-sm font-bold tracking-tight ${
+                              isCurrent ? 'text-amber-400 flex items-center gap-1.5' : 'text-white'
+                            }`}
+                          >
+                            <span>{opt.title}</span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-mono font-normal text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/30">
+                                Selected
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-zinc-400 mt-0.5 leading-snug font-sans">
+                            {opt.description}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  }
+
                   return (
                     <div
                       key={opt.id}
@@ -550,12 +682,18 @@ export default function StudentProfilePage() {
                 })}
               </div>
 
-              {/* Informative Admin-Managed Notice */}
+              {/* Informative Notice */}
               <div className="p-3 rounded-xl bg-zinc-950/90 border border-zinc-800/80 flex items-start gap-2.5 text-[11px] text-zinc-400 font-sans">
                 <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  Your skill level classification is verified and managed by <strong className="text-zinc-200">Academy Director ({adminName})</strong>. For batch reassessment or level upgrade requests, please contact academy administration.
-                </span>
+                {canSelectInitialLevel ? (
+                  <span>
+                    Select your starting guitar skill level above. <strong className="text-amber-300">You can set this once during initial profile completion</strong> — after saving, only <strong className="text-zinc-200">Academy Director ({adminName})</strong> can update your skill level.
+                  </span>
+                ) : (
+                  <span>
+                    Your skill level classification is verified and managed by <strong className="text-zinc-200">Academy Director ({adminName})</strong>. For batch reassessment or level upgrade requests, please contact academy administration.
+                  </span>
+                )}
               </div>
             </div>
           </div>

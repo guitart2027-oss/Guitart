@@ -21,6 +21,8 @@ export default function StudentLayout({ children }: { children: React.ReactNode 
         router.replace('/waiting-approval');
       } else if (currentUser.role === 'student' && currentUser.status === 'Rejected') {
         router.replace('/waiting-approval?status=rejected');
+      } else if (currentUser.role === 'student' && currentUser.status === 'Inactive') {
+        router.replace('/waiting-approval?status=inactive');
       }
     }
   }, [currentUser, isAuthLoading, router]);

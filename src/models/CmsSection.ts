@@ -10,6 +10,7 @@ export interface ICmsSectionDocument extends Document {
   buttonLink?: string;
   enabled: boolean;
   order: number;
+  style?: Record<string, any>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -25,6 +26,7 @@ const CmsSectionSchema = new Schema<ICmsSectionDocument>(
     buttonLink: { type: String, default: '' },
     enabled: { type: Boolean, default: true },
     order: { type: Number, required: true, default: 1 },
+    style: { type: Schema.Types.Mixed, default: {} },
   },
   { timestamps: true, strict: false }
 );

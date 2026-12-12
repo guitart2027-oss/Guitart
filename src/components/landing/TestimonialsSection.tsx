@@ -10,7 +10,14 @@ import {
   MessageSquarePlus,
 } from 'lucide-react';
 import { StudentReviewModal } from '@/components/shared/StudentReviewModal';
-import { StudentReview } from '@/lib/types';
+import { UserAvatar } from '@/components/shared/SafeMedia';
+import { HomepageSection, StudentReview } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
 interface ReviewCardProps {
   review: StudentReview;
@@ -49,13 +56,10 @@ const ReviewCard: React.FC<ReviewCardProps> = ({ review, isMarquee = false }) =>
 
       {/* Student Identity */}
       <div className="flex items-center gap-3.5 pt-4 border-t border-zinc-800/80">
-        <img
-          src={
-            review.avatar ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-          }
-          alt={review.name}
-          className="w-12 h-12 rounded-full object-cover border-2 border-amber-500/40 group-hover:border-amber-400 transition shadow-md"
+        <UserAvatar
+          src={review.avatar}
+          name={review.name}
+          className="w-12 h-12 rounded-full border-2 border-amber-500/40 group-hover:border-amber-400 transition shadow-md"
         />
         <div className="min-w-0 flex-1">
           <h4 className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
@@ -68,12 +72,26 @@ const ReviewCard: React.FC<ReviewCardProps> = ({ review, isMarquee = false }) =>
   );
 };
 
-export const TestimonialsSection: React.FC = () => {
-  const { reviews, currentUser, adminName } = useStore();
+export const TestimonialsSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
+  const { reviews, currentUser, adminName, cmsSections } = useStore();
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
-  // Filter approved reviews or fallback to all
-  const displayReviews = reviews && reviews.length > 0 ? reviews : [];
+  const sectionData = data || cmsSections.find((s) => s.id === 'sec-testimonials');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'left');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
+
+  const rawSubtitle = sectionData?.subtitle || 'Student Reviews & Testimonials';
+  const rawTitle = sectionData?.title || 'Hear From Our ==[gradient]Guitarists==';
+  const rawContent =
+    sectionData?.content ||
+    `Over 500+ aspiring & performing guitarists have refined their technique, tone, and musicality with ${adminName}.`;
+
+  // Strictly display approved reviews only
+  const displayReviews = (reviews || []).filter((r) => !r.status || r.status === 'Approved');
   
   // Animate marquee only if 4 or more reviews are available
   const isAnimated = displayReviews.length >= 4;
@@ -87,18 +105,32 @@ export const TestimonialsSection: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
         {/* Section Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
-          <div className="space-y-4 max-w-2xl">
+          <div className={`space-y-4 max-w-2xl ${alignClass}`}>
             <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3.5 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Student Reviews & Testimonials</span>
+              <span>
+                <RichCmsText
+                  text={rawSubtitle}
+                  defaultHighlight={defaultHighlight}
+                  replaceAdminName={adminName}
+                />
+              </span>
             </div>
 
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-              Hear From Our <span className="text-amber-400">Guitarists</span>
+            <h2 className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight`}>
+              <RichCmsText
+                text={rawTitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </h2>
 
-            <p className="text-zinc-400 text-sm sm:text-base leading-relaxed">
-              Over 500+ aspiring & performing guitarists have refined their technique, tone, and musicality with {adminName}.
+            <p className={`text-zinc-400 text-sm sm:text-base leading-relaxed whitespace-pre-line ${bodyFontClass}`}>
+              <RichCmsText
+                text={rawContent}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </p>
           </div>
 

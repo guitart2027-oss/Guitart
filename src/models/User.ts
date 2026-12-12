@@ -9,7 +9,9 @@ export interface IUserDocument extends Document {
   role: UserRole;
   mobile: string;
   dateOfBirth?: string;
-  level?: StudentLevel;
+  level?: StudentLevel | '';
+  levelLocked?: boolean;
+  googleAuthDisabled?: boolean;
   registrationDate: string;
   status: UserStatus;
   avatarUrl?: string;
@@ -57,8 +59,16 @@ const UserSchema = new Schema<IUserDocument>(
     },
     level: {
       type: String,
-      enum: ['Beginner', 'Intermediate', 'Advanced'],
-      default: 'Beginner',
+      enum: ['', 'Beginner', 'Intermediate', 'Advanced'],
+      default: '',
+    },
+    levelLocked: {
+      type: Boolean,
+      default: false,
+    },
+    googleAuthDisabled: {
+      type: Boolean,
+      default: false,
     },
     registrationDate: {
       type: String,
@@ -71,8 +81,7 @@ const UserSchema = new Schema<IUserDocument>(
     },
     avatarUrl: {
       type: String,
-      default:
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
+      default: '',
     },
   },
   {

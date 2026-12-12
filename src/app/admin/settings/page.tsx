@@ -4,8 +4,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { SocialIcon } from '@/components/shared/SocialIcon';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 import { SocialMediaLink, SocialMediaPlatform } from '@/lib/types';
-import { DEFAULT_SOCIAL_LINKS } from '@/lib/mockData';
 import {
   Settings,
   Smartphone,
@@ -42,9 +42,6 @@ import {
 } from 'lucide-react';
 import { uploadImageToCloudinary, deleteImageFromCloudinary, isCloudinaryUrl } from '@/lib/uploadClient';
 
-const DEFAULT_ADMIN_AVATAR =
-  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
-
 const AVAILABLE_PLATFORMS: { value: SocialMediaPlatform; label: string; placeholder: string }[] = [
   { value: 'youtube', label: 'YouTube Channel', placeholder: 'https://youtube.com/@yourchannel' },
   { value: 'facebook', label: 'Facebook Page', placeholder: 'https://facebook.com/yourpage' },
@@ -77,13 +74,10 @@ export default function AdminSettingsPage() {
   const [activeTab, setActiveTab] = useState<'profile' | 'platform'>('profile');
 
   // Admin Profile Form States
-  const [fullName, setFullName] = useState(currentUser?.fullName || adminName || 'Ershad Zaman');
-  const [mobile, setMobile] = useState(currentUser?.mobile || '+880 1711-000000');
-  const [dateOfBirth, setDateOfBirth] = useState(currentUser?.dateOfBirth || '1982-06-15');
-  const [avatarUrl, setAvatarUrl] = useState(
-    currentUser?.avatarUrl ||
-    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-  );
+  const [fullName, setFullName] = useState(currentUser?.fullName || adminName || '');
+  const [mobile, setMobile] = useState(currentUser?.mobile || '');
+  const [dateOfBirth, setDateOfBirth] = useState(currentUser?.dateOfBirth || '');
+  const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || '');
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [showUrlInput, setShowUrlInput] = useState(false);
 
@@ -136,13 +130,13 @@ export default function AdminSettingsPage() {
 
   useEffect(() => {
     if (currentUser && !isInitializedRef.current) {
-      setFullName(currentUser.fullName || 'Ershad Zaman');
-      setMobile(currentUser.mobile || '+880 1711-000000');
-      setDateOfBirth(currentUser.dateOfBirth || '1982-06-15');
-      if (currentUser.avatarUrl) setAvatarUrl(currentUser.avatarUrl);
+      setFullName(currentUser.fullName || adminName || '');
+      setMobile(currentUser.mobile || '');
+      setDateOfBirth(currentUser.dateOfBirth || '');
+      setAvatarUrl(currentUser.avatarUrl || '');
       isInitializedRef.current = true;
     }
-  }, [currentUser]);
+  }, [currentUser, adminName]);
 
   useEffect(() => {
     if (platformSettings) {
@@ -231,8 +225,9 @@ export default function AdminSettingsPage() {
       if (isCloudinaryUrl(avatarUrl)) {
         await deleteImageFromCloudinary(avatarUrl);
       }
-      setAvatarUrl(DEFAULT_ADMIN_AVATAR);
-      setProfileSuccess('Photo removed from Cloudinary! ✨ Click "Save Profile Changes" to save.');
+      setAvatarUrl('');
+      await updateProfile({ avatarUrl: '' });
+      setProfileSuccess('Photo removed and profile synced with MongoDB! ✨');
     } catch (err: any) {
       setProfileError(err?.message || 'Failed to delete photo from Cloudinary.');
     } finally {
@@ -450,17 +445,10 @@ export default function AdminSettingsPage() {
 
                 <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
                   <div className="relative group shrink-0">
-                    <img
-                      src={
-                        avatarUrl ||
-                        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                      }
-                      alt={fullName || 'Admin Avatar'}
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src =
-                          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
-                      }}
-                      className="w-24 h-24 rounded-2xl object-cover border-2 border-amber-500/50 shadow-xl shadow-amber-950/30 group-hover:border-amber-400 transition"
+                    <UserAvatar
+                      src={avatarUrl}
+                      name={fullName || adminName}
+                      className="w-24 h-24 rounded-2xl border-2 border-amber-500/50 shadow-xl shadow-amber-950/30 group-hover:border-amber-400 transition"
                     />
                     <button
                       type="button"
@@ -748,26 +736,31 @@ export default function AdminSettingsPage() {
               <div className="p-5 rounded-2xl bg-zinc-950/80 border border-zinc-800 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-zinc-900 border border-zinc-700/80 flex items-center justify-center shrink-0 overflow-hidden p-1.5 shadow-inner">
+                    <div className="w-11 h-11 rounded-xl bg-zinc-900 border border-zinc-700/80 flex items-center justify-center shrink-0 overflow-hidden p-1 shadow-inner">
                       <img
-                        src={faviconUrl || '/favicon.ico'}
-                        alt="Favicon"
+                        src={
+                          faviconUrl && faviconUrl !== '/favicon.ico'
+                            ? faviconUrl
+                            : '/logo.svg'
+                        }
+                        alt="Guitart Logo & Favicon"
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-contain"
                         onError={(e) => {
-                          (e.target as HTMLImageElement).src = '/favicon.ico';
+                          (e.target as HTMLImageElement).src = '/logo.svg';
                         }}
                       />
                     </div>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-sm font-bold text-white">Website Favicon</h4>
+                        <h4 className="text-sm font-bold text-white">Website Logo &amp; Favicon</h4>
                         {faviconUrl && faviconUrl !== '/favicon.ico' ? (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-medium">
                             Cloudinary Synced
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700 text-[10px] font-mono font-medium">
-                            Default Favicon
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 text-[10px] font-mono font-medium">
+                            Official Guitart Logo
                           </span>
                         )}
                       </div>

@@ -4,10 +4,22 @@ import React from 'react';
 import { useStore } from '@/context/StoreContext';
 import { Target, Headphones } from 'lucide-react';
 import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
 export const AboutSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
   const { adminName, cmsSections } = useStore();
   const sectionData = data || cmsSections.find((s) => s.id === 'sec-about');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'left');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
 
   const imageUrl =
     sectionData?.imageUrl && sectionData.imageUrl.trim().length > 0
@@ -15,30 +27,43 @@ export const AboutSection: React.FC<{ data?: HomepageSection }> = ({ data }) => 
       : 'https://images.unsplash.com/photo-1525201548942-d8732f6617a0?auto=format&fit=crop&w=1000&q=80';
 
   const rawTitle = sectionData?.title || 'Tone, Touch, & Timing: Beyond Plain TAB Memorization';
-  const title = rawTitle.replace(/Ershad Zaman/g, adminName);
   const rawSubtitle = sectionData?.subtitle || 'Academy Philosophy';
-  const subtitle = rawSubtitle.replace(/Ershad Zaman/g, adminName);
   const rawContent =
     sectionData?.content ||
     `Guitart was created by ${adminName} to solve the fundamental flaw in online guitar instruction — generic videos without structural clarity or technique refinement.`;
-  const content = rawContent.replace(/Ershad Zaman/g, adminName);
 
   return (
     <section id="about" className="py-24 bg-zinc-950 border-b border-zinc-800/80 relative">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
           {/* Editorial Left Content */}
-          <div className="space-y-6">
+          <div className={`space-y-6 ${alignClass}`}>
             <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
-              {subtitle}
+              <RichCmsText
+                text={rawSubtitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </div>
 
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
-              {title}
+            <h2
+              className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight leading-tight`}
+            >
+              <RichCmsText
+                text={rawTitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </h2>
 
-            <p className="text-base sm:text-lg text-zinc-300 font-light leading-relaxed whitespace-pre-line">
-              {content}
+            <p
+              className={`text-base sm:text-lg text-zinc-300 font-light leading-relaxed whitespace-pre-line ${bodyFontClass}`}
+            >
+              <RichCmsText
+                text={rawContent}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </p>
 
             <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
@@ -74,6 +99,7 @@ export const AboutSection: React.FC<{ data?: HomepageSection }> = ({ data }) => 
               <img
                 src={imageUrl}
                 alt="Guitar Fretboard Technique"
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover group-hover:scale-105 transition duration-700"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/40 to-transparent" />

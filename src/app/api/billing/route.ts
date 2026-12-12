@@ -1,28 +1,78 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/mongodb';
 import BillingSettings from '@/models/BillingSettings';
-import { MOCK_COUPONS, DEFAULT_NOTICE_BOARD, DEFAULT_DELIVERY_FEES } from '@/lib/mockData';
+import {
+  DEFAULT_NOTICE_BOARD,
+  DEFAULT_DELIVERY_FEES,
+  DEFAULT_LEGAL_POLICIES,
+  DEFAULT_PLATFORM_SETTINGS,
+} from '@/lib/defaults';
 
-// Helper to get or create settings
+export const dynamic = 'force-dynamic';
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
+// Helper to get or create clean settings (no demo coupons or active demo notice)
 async function getOrCreateBillingSettings() {
-  let settings = await BillingSettings.findOne().lean() as any;
+  let settings = (await BillingSettings.findOne().lean()) as any;
   if (!settings) {
     const created = await BillingSettings.create({
+      bKashNumber: DEFAULT_PLATFORM_SETTINGS.bKashNumber,
       insideDhakaDeliveryFee: DEFAULT_DELIVERY_FEES.insideDhaka,
       outsideDhakaDeliveryFee: DEFAULT_DELIVERY_FEES.outsideDhaka,
-      coupons: MOCK_COUPONS,
+      coupons: [],
       noticeBoard: DEFAULT_NOTICE_BOARD,
-      faviconUrl: '/favicon.ico',
+      faviconUrl: DEFAULT_PLATFORM_SETTINGS.faviconUrl,
       directorName: 'Ershad Zaman',
-      academyEmail: 'ershad@guitart.com',
-      academyPhone: '+880 1711-000000',
-      address: 'Banani, Dhaka-1213, Bangladesh',
+      academyEmail: DEFAULT_PLATFORM_SETTINGS.academyEmail,
+      academyPhone: DEFAULT_PLATFORM_SETTINGS.academyPhone,
+      address: DEFAULT_PLATFORM_SETTINGS.address,
       socialLinks: [],
+      legalPolicies: DEFAULT_LEGAL_POLICIES,
     });
     settings = created.toObject ? created.toObject() : created;
-    console.log('✅ Initialized default billing settings in MongoDB');
   }
   return settings;
+}
+
+function normalizeNoticeBoard(nb: any) {
+  const validTypes = ['info', 'warning', 'announcement', 'event'];
+  return {
+    isActive: nb?.isActive === true,
+    title: typeof nb?.title === 'string' ? nb.title : '',
+    message: typeof nb?.message === 'string' ? nb.message : '',
+    type: validTypes.includes(nb?.type) ? nb.type : 'announcement',
+    linkLabel: typeof nb?.linkLabel === 'string' ? nb.linkLabel : '',
+    linkUrl: typeof nb?.linkUrl === 'string' ? nb.linkUrl : '',
+    updatedAt: typeof nb?.updatedAt === 'string' ? nb.updatedAt : '',
+  };
+}
+
+function serializeBillingResponse(settings: any) {
+  return {
+    success: true,
+    bKashNumber: settings.bKashNumber || DEFAULT_PLATFORM_SETTINGS.bKashNumber,
+    deliveryFees: {
+      insideDhaka: settings.insideDhakaDeliveryFee ?? DEFAULT_DELIVERY_FEES.insideDhaka,
+      outsideDhaka: settings.outsideDhakaDeliveryFee ?? DEFAULT_DELIVERY_FEES.outsideDhaka,
+    },
+    coupons: Array.isArray(settings.coupons) ? settings.coupons : [],
+    noticeBoard: normalizeNoticeBoard(settings.noticeBoard || DEFAULT_NOTICE_BOARD),
+    legalPolicies: settings.legalPolicies || DEFAULT_LEGAL_POLICIES,
+    platformSettings: {
+      bKashNumber: settings.bKashNumber || DEFAULT_PLATFORM_SETTINGS.bKashNumber,
+      faviconUrl: settings.faviconUrl || '/favicon.ico',
+      directorName: settings.directorName || 'Ershad Zaman',
+      academyEmail: settings.academyEmail || DEFAULT_PLATFORM_SETTINGS.academyEmail,
+      academyPhone: settings.academyPhone || DEFAULT_PLATFORM_SETTINGS.academyPhone,
+      address: settings.address || DEFAULT_PLATFORM_SETTINGS.address,
+      socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : [],
+    },
+  };
 }
 
 // GET /api/billing
@@ -31,58 +81,32 @@ export async function GET() {
     await connectToDatabase();
     const settings = await getOrCreateBillingSettings();
 
-    return NextResponse.json({
-      success: true,
-      bKashNumber: settings.bKashNumber || '01711-000000',
-      deliveryFees: {
-        insideDhaka: settings.insideDhakaDeliveryFee ?? 80,
-        outsideDhaka: settings.outsideDhakaDeliveryFee ?? 150,
-      },
-      coupons: settings.coupons || [],
-      noticeBoard: settings.noticeBoard || DEFAULT_NOTICE_BOARD,
-      platformSettings: {
-        bKashNumber: settings.bKashNumber || '01711-000000',
-        faviconUrl: settings.faviconUrl || '/favicon.ico',
-        directorName: settings.directorName || 'Ershad Zaman',
-        academyEmail: settings.academyEmail || 'ershad@guitart.com',
-        academyPhone: settings.academyPhone || '+880 1711-000000',
-        address: settings.address || 'Banani, Dhaka-1213, Bangladesh',
-        socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : [],
-      },
-    }, {
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-        'Pragma': 'no-cache',
-        'Expires': '0',
-      }
+    return NextResponse.json(serializeBillingResponse(settings), {
+      headers: NO_CACHE_HEADERS,
     });
   } catch (error: any) {
-    console.warn('Billing fetch offline notice:', error?.message);
-    return NextResponse.json({
-      success: true,
-      bKashNumber: '01711-000000',
-      deliveryFees: DEFAULT_DELIVERY_FEES,
-      coupons: MOCK_COUPONS,
-      noticeBoard: DEFAULT_NOTICE_BOARD,
-      platformSettings: {
-        bKashNumber: '01711-000000',
-        faviconUrl: '/favicon.ico',
-        directorName: 'Ershad Zaman',
-        academyEmail: 'ershad@guitart.com',
-        academyPhone: '+880 1711-000000',
-        address: 'Banani, Dhaka-1213, Bangladesh',
-        socialLinks: [],
-      },
-    });
+    console.error('GET /api/billing error:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to load billing settings' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }
 
-// POST /api/billing — update delivery fees, coupons, notice board, or bkash number & platform settings
+// POST /api/billing — update delivery fees, coupons, notice board, legal policies, or platform settings
 export async function POST(req: NextRequest) {
   try {
     await connectToDatabase();
     const body = await req.json();
-    const { action, bKashNumber, deliveryFees, coupons, noticeBoard, platformSettings } = body;
+    const {
+      action,
+      bKashNumber,
+      deliveryFees,
+      coupons,
+      noticeBoard,
+      platformSettings,
+      legalPolicies,
+    } = body;
 
     const updateSet: Record<string, any> = {};
 
@@ -108,11 +132,13 @@ export async function POST(req: NextRequest) {
       updateSet.outsideDhakaDeliveryFee = Number(deliveryFees.outsideDhaka) || 0;
     } else if (action === 'updateNoticeBoard' && noticeBoard) {
       updateSet.noticeBoard = {
-        ...noticeBoard,
+        ...normalizeNoticeBoard(noticeBoard),
         updatedAt: new Date().toISOString(),
       };
     } else if (action === 'updateCoupons' && Array.isArray(coupons)) {
       updateSet.coupons = coupons;
+    } else if (action === 'updateLegalPolicies' && legalPolicies) {
+      updateSet.legalPolicies = legalPolicies;
     } else if (action === 'saveAll') {
       if (bKashNumber) updateSet.bKashNumber = bKashNumber.trim();
       if (deliveryFees) {
@@ -122,9 +148,12 @@ export async function POST(req: NextRequest) {
       if (coupons && Array.isArray(coupons)) updateSet.coupons = coupons;
       if (noticeBoard) {
         updateSet.noticeBoard = {
-          ...noticeBoard,
+          ...normalizeNoticeBoard(noticeBoard),
           updatedAt: new Date().toISOString(),
         };
+      }
+      if (legalPolicies) {
+        updateSet.legalPolicies = legalPolicies;
       }
       if (platformSettings) {
         if (platformSettings.faviconUrl !== undefined) updateSet.faviconUrl = platformSettings.faviconUrl;
@@ -136,39 +165,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Atomically find one and update with $set
-    let updatedDoc = await BillingSettings.findOneAndUpdate(
+    const updatedDoc = (await BillingSettings.findOneAndUpdate(
       {},
       { $set: updateSet },
-      { new: true, upsert: true, lean: true, setDefaultsOnInsert: true }
-    ) as any;
+      { returnDocument: 'after', upsert: true, lean: true, setDefaultsOnInsert: true }
+    )) as any;
 
-    return NextResponse.json({
-      success: true,
-      bKashNumber: updatedDoc.bKashNumber || '01711-000000',
-      deliveryFees: {
-        insideDhaka: updatedDoc.insideDhakaDeliveryFee ?? 80,
-        outsideDhaka: updatedDoc.outsideDhakaDeliveryFee ?? 150,
-      },
-      coupons: updatedDoc.coupons || [],
-      noticeBoard: updatedDoc.noticeBoard || DEFAULT_NOTICE_BOARD,
-      platformSettings: {
-        bKashNumber: updatedDoc.bKashNumber || '01711-000000',
-        faviconUrl: updatedDoc.faviconUrl || '/favicon.ico',
-        directorName: updatedDoc.directorName || 'Ershad Zaman',
-        academyEmail: updatedDoc.academyEmail || 'ershad@guitart.com',
-        academyPhone: updatedDoc.academyPhone || '+880 1711-000000',
-        address: updatedDoc.address || 'Banani, Dhaka-1213, Bangladesh',
-        socialLinks: Array.isArray(updatedDoc.socialLinks) ? updatedDoc.socialLinks : [],
-      },
-    }, {
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-        'Pragma': 'no-cache',
-        'Expires': '0',
-      }
+    return NextResponse.json(serializeBillingResponse(updatedDoc), {
+      headers: NO_CACHE_HEADERS,
     });
   } catch (error: any) {
-    return NextResponse.json({ error: error?.message || 'Failed to save billing settings' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to save billing settings' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { formatCurrency } from '@/lib/utils';
+import { ProductImage } from '@/components/shared/SafeMedia';
 import { ShoppingBag, Search, Store, ArrowLeft, ArrowRight, Check } from 'lucide-react';
 
 export default function PublicMerchandiseCatalogPage() {
@@ -117,8 +118,8 @@ export default function PublicMerchandiseCatalogPage() {
             >
               <div>
                 <div className="aspect-square relative overflow-hidden bg-zinc-950">
-                  <img
-                    src={product.images[0]}
+                  <ProductImage
+                    src={product.images?.[0]}
                     alt={product.name}
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                   />

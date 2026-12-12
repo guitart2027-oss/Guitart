@@ -6,6 +6,7 @@ import { useStore } from '@/context/StoreContext';
 import { User, StudentLevel } from '@/lib/types';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 import { formatDate } from '@/lib/utils';
 import {
   UserCheck,
@@ -29,7 +30,7 @@ import {
 } from 'lucide-react';
 
 export default function AdminApprovalsPage() {
-  const { users, setUsers, approveUser, denyUser } = useStore();
+  const { users, refreshUsers, approveUser, denyUser } = useStore();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLevel, setSelectedLevel] = useState('All');
@@ -44,13 +45,7 @@ export default function AdminApprovalsPage() {
   const syncWithDatabase = async () => {
     setIsSyncing(true);
     try {
-      const res = await fetch('/api/users');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.users && Array.isArray(data.users)) {
-          setUsers(data.users);
-        }
-      }
+      await refreshUsers();
     } catch (err) {
       console.warn('Sync users error:', err);
     } finally {
@@ -246,13 +241,10 @@ export default function AdminApprovalsPage() {
                   >
                     {/* Left Profile Info */}
                     <div className="flex items-start sm:items-center gap-4 min-w-0">
-                      <img
-                        src={
-                          student.avatarUrl ||
-                          'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                        }
-                        alt={student.fullName}
-                        className="w-14 h-14 rounded-2xl object-cover border-2 border-amber-500/30 shrink-0 shadow-md"
+                      <UserAvatar
+                        src={student.avatarUrl}
+                        name={student.fullName}
+                        className="w-14 h-14 rounded-2xl border-2 border-amber-500/30 shrink-0 shadow-md"
                       />
 
                       <div className="space-y-1.5 min-w-0">
@@ -262,7 +254,7 @@ export default function AdminApprovalsPage() {
                           </h3>
                           <StatusBadge status="Pending" size="sm" />
                           <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-amber-400 font-bold">
-                            {student.level || 'Beginner'} Level
+                            {student.level ? `${student.level} Level` : 'Level Not Set'}
                           </span>
                         </div>
 

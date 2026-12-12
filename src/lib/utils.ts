@@ -13,7 +13,7 @@ export function formatCurrency(amount: number): string {
 export function formatDate(dateString: string): string {
   if (!dateString) return '';
   const parts = dateString.split('-');
-  if (parts.length === 3) {
+  if (parts.length === 3 && !dateString.includes(' ')) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const monthIndex = parseInt(parts[1], 10) - 1;
     const day = parseInt(parts[2], 10);
@@ -67,29 +67,55 @@ export function exportToCSV(filename: string, rows: Record<string, any>[]) {
 }
 
 /**
+ * Extracts an 11-character YouTube video ID from any YouTube URL format.
+ */
+export function extractYouTubeVideoId(url?: string): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  const match = trimmed.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([^"&?\/\s]{11})/i
+  );
+  if (match && match[1]) return match[1];
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+/**
+ * Returns a reliable YouTube thumbnail URL for a YouTube video link, if applicable.
+ */
+export function getYouTubeThumbnailUrl(videoUrl?: string): string {
+  const videoId = extractYouTubeVideoId(videoUrl);
+  return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
+}
+
+/**
+ * Resolves the best display thumbnail for a lesson (uploaded/pasted thumbnail first, then YouTube auto-thumbnail).
+ */
+export function resolveLessonThumbnail(lesson?: { thumbnail?: string; videoUrl?: string } | null): string {
+  if (!lesson) return '';
+  const custom = (lesson.thumbnail || '').trim();
+  if (custom) return custom;
+  return getYouTubeThumbnailUrl(lesson.videoUrl);
+}
+
+/**
  * Converts any YouTube URL format (standard watch URL, short URL, youtu.be, or video ID)
  * into a valid, embeddable YouTube iframe URL (https://www.youtube.com/embed/VIDEO_ID).
  */
 export function formatYouTubeEmbedUrl(url: string): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
+  if (!trimmed) return '';
 
-  if (trimmed.includes('youtube.com/embed/')) {
+  if (trimmed.includes('youtube.com/embed/') || trimmed.includes('youtube-nocookie.com/embed/')) {
     return trimmed;
   }
 
-  // Match 11-character YouTube ID from various URL patterns
-  const match = trimmed.match(
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/|youtube\.com\/shorts\/)([^"&?\/\s]{11})/i
-  );
-
-  if (match && match[1]) {
-    return `https://www.youtube.com/embed/${match[1]}`;
-  }
-
-  // Handle raw 11-character video ID
-  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
-    return `https://www.youtube.com/embed/${trimmed}`;
+  const videoId = extractYouTubeVideoId(trimmed);
+  if (videoId) {
+    return `https://www.youtube.com/embed/${videoId}`;
   }
 
   return trimmed;
@@ -109,13 +135,15 @@ export function extractGoogleDriveId(url: string): string | null {
 
 /**
  * Converts a Google Drive share link or external audio link into a reliable, CORS-enabled streaming URL.
+ * Idempotent: never double-wraps URLs already pointing at /api/audio-proxy.
  */
 export function formatGoogleDriveAudioUrl(url: string): string {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
+  if (!trimmed) return '';
 
-  // Local assets can be served directly
-  if (trimmed.startsWith('/') && !trimmed.startsWith('/api/audio-proxy')) {
+  // Already proxied or local asset
+  if (trimmed.startsWith('/api/audio-proxy') || trimmed.startsWith('/')) {
     return trimmed;
   }
 
@@ -158,26 +186,131 @@ export function isValidMobile(phone: string): boolean {
   return /^01[3-9]\d{8}$/.test(cleaned) || /^\d{11}$/.test(cleaned);
 }
 
+export interface ProfileCompletionResult {
+  isComplete: boolean;
+  missingFields: string[];
+}
+
 /**
- * Helper to determine if a lesson is unlocked for a student.
- * Checks all possible student identifiers (id, firebaseUid, email, roster match) against lessonAccess records.
+ * Checks whether a student has completed all mandatory profile fields
+ * (Full Name, valid 11-digit Mobile Number, Date of Birth, and 1st-time Guitar Skill Level)
+ * before viewing/starting lessons.
+ * Admins and guests bypass this student-only requirement.
  */
-export function isLessonUnlockedForStudent(
-  lesson: { id: string; lessonNumber: number; isPublic?: boolean },
-  user: { id?: string; firebaseUid?: string; email?: string } | null,
-  usersRoster: { id: string; firebaseUid?: string; email: string }[],
-  lessonAccess: { studentId: string; lessonId: string; isUnlocked: boolean }[]
-): boolean {
-  if (lesson.lessonNumber === 1 || lesson.isPublic) return true;
-  if (!user) return false;
+export function getStudentProfileCompletion(
+  user?: {
+    id?: string;
+    firebaseUid?: string;
+    email?: string;
+    fullName?: string;
+    mobile?: string;
+    dateOfBirth?: string;
+    level?: string;
+    levelLocked?: boolean;
+    role?: string;
+  } | null,
+  usersRoster: {
+    id: string;
+    firebaseUid?: string;
+    email: string;
+    fullName?: string;
+    mobile?: string;
+    dateOfBirth?: string;
+    level?: string;
+    levelLocked?: boolean;
+    role?: string;
+  }[] = []
+): ProfileCompletionResult {
+  if (!user || user.role !== 'student') {
+    return { isComplete: true, missingFields: [] };
+  }
 
   const rosterStudent = usersRoster.find(
     (u) =>
       (user.id && u.id === user.id) ||
+      (user.firebaseUid && u.firebaseUid === user.firebaseUid) ||
       (u.email && user.email && u.email.toLowerCase() === user.email.toLowerCase())
   );
 
-  const studentIdentifiers = Array.from(
+  const fullName = (user.fullName || rosterStudent?.fullName || '').trim();
+  const mobile = (user.mobile || rosterStudent?.mobile || '').trim();
+  const dateOfBirth = (user.dateOfBirth || rosterStudent?.dateOfBirth || '').trim();
+  const level = (user.level || rosterStudent?.level || '').trim();
+  const effectiveLevelLocked =
+    typeof user.levelLocked === 'boolean'
+      ? user.levelLocked
+      : typeof rosterStudent?.levelLocked === 'boolean'
+      ? rosterStudent.levelLocked
+      : undefined;
+
+  const validLevels = ['Beginner', 'Intermediate', 'Advanced'];
+  const hasSelectedLevel = validLevels.includes(level) && effectiveLevelLocked !== false;
+
+  const missingFields: string[] = [];
+  if (fullName.length < 2) {
+    missingFields.push('Full Name');
+  }
+  if (!isValidMobile(mobile)) {
+    missingFields.push('11-Digit Mobile Number');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+    missingFields.push('Date of Birth');
+  }
+  if (!hasSelectedLevel) {
+    missingFields.push('Guitar Skill Level');
+  }
+
+  return {
+    isComplete: missingFields.length === 0,
+    missingFields,
+  };
+}
+
+export function isStudentProfileComplete(
+  user?: {
+    id?: string;
+    firebaseUid?: string;
+    email?: string;
+    fullName?: string;
+    mobile?: string;
+    dateOfBirth?: string;
+    level?: string;
+    levelLocked?: boolean;
+    role?: string;
+  } | null,
+  usersRoster: {
+    id: string;
+    firebaseUid?: string;
+    email: string;
+    fullName?: string;
+    mobile?: string;
+    dateOfBirth?: string;
+    level?: string;
+    levelLocked?: boolean;
+    role?: string;
+  }[] = []
+): boolean {
+  return getStudentProfileCompletion(user, usersRoster).isComplete;
+}
+
+/**
+ * Collects all normalized identifiers (MongoDB id, firebaseUid, lowercase email)
+ * belonging to a user across the session and roster.
+ */
+export function getStudentIdentifiers(
+  user: { id?: string; firebaseUid?: string; email?: string } | null,
+  usersRoster: { id: string; firebaseUid?: string; email: string }[] = []
+): string[] {
+  if (!user) return [];
+
+  const rosterStudent = usersRoster.find(
+    (u) =>
+      (user.id && u.id === user.id) ||
+      (user.firebaseUid && u.firebaseUid === user.firebaseUid) ||
+      (u.email && user.email && u.email.toLowerCase() === user.email.toLowerCase())
+  );
+
+  return Array.from(
     new Set(
       [
         user.id,
@@ -189,10 +322,55 @@ export function isLessonUnlockedForStudent(
       ].filter(Boolean)
     )
   ) as string[];
+}
 
-  const acc = lessonAccess.find(
+/**
+ * Strict permission check determining whether a lesson is unlocked for a given user.
+ *
+ * Rules:
+ * 1. Public lessons (`lesson.isPublic === true`) are unlocked for everyone.
+ * 2. Admins have access to all lessons.
+ * 3. Non-public lessons require an authenticated, Active student with an explicit
+ *    `isUnlocked: true` record in `lessonAccess` (synced from MongoDB).
+ * 4. If a student's canonical ID record exists, it takes precedence over legacy aliases.
+ */
+export function isLessonUnlockedForStudent(
+  lesson: { id: string; lessonNumber: number; isPublic?: boolean },
+  user: { id?: string; firebaseUid?: string; email?: string; role?: string; status?: string } | null,
+  usersRoster: { id: string; firebaseUid?: string; email: string; status?: string; role?: string }[],
+  lessonAccess: { studentId: string; lessonId: string; isUnlocked: boolean }[]
+): boolean {
+  if (lesson.isPublic) return true;
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+
+  const rosterStudent = usersRoster.find(
+    (u) =>
+      (user.id && u.id === user.id) ||
+      (user.firebaseUid && u.firebaseUid === user.firebaseUid) ||
+      (u.email && user.email && u.email.toLowerCase() === user.email.toLowerCase())
+  );
+
+  const effectiveStatus = rosterStudent?.status || user.status;
+  if (effectiveStatus && effectiveStatus !== 'Active') {
+    return false;
+  }
+
+  const canonicalId = rosterStudent?.id || user.id;
+  if (canonicalId) {
+    const canonicalAcc = lessonAccess.find(
+      (la) => la.studentId === canonicalId && la.lessonId === lesson.id
+    );
+    if (canonicalAcc !== undefined) {
+      return !!canonicalAcc.isUnlocked;
+    }
+  }
+
+  const studentIdentifiers = getStudentIdentifiers(user, usersRoster);
+  const matchingRecords = lessonAccess.filter(
     (la) => studentIdentifiers.includes(la.studentId) && la.lessonId === lesson.id
   );
 
-  return acc ? acc.isUnlocked : lesson.lessonNumber === 1;
+  if (matchingRecords.length === 0) return false;
+  return matchingRecords.some((la) => la.isUnlocked);
 }

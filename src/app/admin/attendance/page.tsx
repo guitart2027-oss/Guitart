@@ -1,44 +1,92 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { EmptyState } from '@/components/shared/EmptyState';
 import { formatDate, exportToCSV } from '@/lib/utils';
 import { AttendanceStatus } from '@/lib/types';
-import { CalendarCheck, Plus, Download, Search, Filter, CheckCircle2, UserCheck, Calendar } from 'lucide-react';
+import { CalendarCheck, Plus, Download, UserCheck, Trash2, Loader2, RefreshCw } from 'lucide-react';
 
 export default function AdminAttendancePage() {
-  const { attendance, users, recordAttendance } = useStore();
+  const { attendance, users, recordAttendance, deleteAttendance, refreshAttendance, refreshUsers } = useStore();
 
-  const students = users.filter((u) => u.role === 'student');
+  const allStudents = users.filter((u) => u.role === 'student');
+  const activeStudents = allStudents.filter((u) => u.status === 'Active');
+  const selectableStudents = activeStudents.length > 0 ? activeStudents : allStudents;
 
   // New Record Form State
-  const [selectedStudentId, setSelectedStudentId] = useState(students[0]?.id || '');
+  const [selectedStudentId, setSelectedStudentId] = useState('');
   const [attDate, setAttDate] = useState(new Date().toISOString().split('T')[0]);
   const [attStatus, setAttStatus] = useState<AttendanceStatus>('Present');
   const [attNotes, setAttNotes] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  useEffect(() => {
+    refreshAttendance();
+    refreshUsers();
+  }, [refreshAttendance, refreshUsers]);
+
+  useEffect(() => {
+    if (!selectedStudentId && selectableStudents.length > 0) {
+      setSelectedStudentId(selectableStudents[0].id);
+    }
+  }, [selectableStudents, selectedStudentId]);
+
+  const availableYears = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear())]);
+    attendance.forEach((a) => {
+      if (a.date && a.date.length >= 4) years.add(a.date.slice(0, 4));
+    });
+    return Array.from(years).sort((a, b) => Number(b) - Number(a));
+  }, [attendance]);
 
   // Filters State
   const [filterStudentId, setFilterStudentId] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
   const [filterYear, setFilterYear] = useState('All');
 
-  const handleRecordAttendance = (e: React.FormEvent) => {
+  const handleRecordAttendance = async (e: React.FormEvent) => {
     e.preventDefault();
-    const student = students.find((s) => s.id === selectedStudentId);
+    const student = selectableStudents.find((s) => s.id === selectedStudentId);
     if (!student) return;
 
-    recordAttendance({
-      studentId: student.id,
-      studentName: student.fullName,
-      date: attDate,
-      status: attStatus,
-      notes: attNotes,
-    });
+    setIsSaving(true);
+    try {
+      const res = await recordAttendance({
+        studentId: student.id,
+        studentName: student.fullName,
+        date: attDate,
+        status: attStatus,
+        notes: attNotes,
+      });
+      if (res.success) {
+        setAttNotes('');
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
-    setAttNotes('');
+  const handleDeleteAttendance = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await deleteAttendance(id);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    try {
+      await Promise.allSettled([refreshAttendance(), refreshUsers()]);
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const filteredAttendance = attendance.filter((item) => {
@@ -86,11 +134,17 @@ export default function AdminAttendancePage() {
                 className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-white focus:outline-none focus:border-amber-500"
                 required
               >
-                {students.map((std) => (
-                  <option key={std.id} value={std.id}>
-                    {std.fullName} ({std.level})
+                {selectableStudents.length === 0 ? (
+                  <option value="" disabled>
+                    No students enrolled yet
                   </option>
-                ))}
+                ) : (
+                  selectableStudents.map((std) => (
+                    <option key={std.id} value={std.id}>
+                      {std.fullName} ({std.level || 'Level Not Set'})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -137,10 +191,11 @@ export default function AdminAttendancePage() {
             <div className="sm:col-span-1 flex items-end">
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs transition shadow-md flex items-center justify-center gap-1"
+                disabled={isSaving || selectableStudents.length === 0}
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs transition shadow-md flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
               >
-                <Plus className="w-4 h-4" />
-                <span>Save</span>
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                <span>{isSaving ? '...' : 'Save'}</span>
               </button>
             </div>
           </form>
@@ -157,7 +212,7 @@ export default function AdminAttendancePage() {
               className="bg-zinc-950 border border-zinc-800 text-white rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
             >
               <option value="All">All Students</option>
-              {students.map((s) => (
+              {allStudents.map((s) => (
                 <option key={s.id} value={s.id}>{s.fullName}</option>
               ))}
             </select>
@@ -180,8 +235,11 @@ export default function AdminAttendancePage() {
               className="bg-zinc-950 border border-zinc-800 text-white rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-amber-500"
             >
               <option value="All">All Years</option>
-              <option value="2024">2024</option>
-              <option value="2023">2023</option>
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -196,10 +254,21 @@ export default function AdminAttendancePage() {
 
         {/* Attendance Records Table */}
         <div className="p-6 rounded-3xl bg-zinc-900 border border-zinc-800 space-y-4 shadow-xl">
-          <h3 className="text-base font-bold text-white flex items-center gap-2 border-b border-zinc-800 pb-3">
-            <CalendarCheck className="w-4 h-4 text-amber-400" />
-            <span>Attendance Log Entries ({filteredAttendance.length})</span>
-          </h3>
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-3 gap-3">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <CalendarCheck className="w-4 h-4 text-amber-400" />
+              <span>Attendance Log Entries ({filteredAttendance.length})</span>
+            </h3>
+            <button
+              type="button"
+              onClick={handleManualSync}
+              disabled={isSyncing}
+              className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 hover:border-amber-500/40 text-zinc-300 hover:text-amber-400 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
+            </button>
+          </div>
 
           {filteredAttendance.length === 0 ? (
             <EmptyState
@@ -216,6 +285,7 @@ export default function AdminAttendancePage() {
                     <th className="pb-3 px-4">Session Date</th>
                     <th className="pb-3 px-4">Status</th>
                     <th className="pb-3 px-4">Instructor Feedback Notes</th>
+                    <th className="pb-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/60 font-medium">
@@ -227,6 +297,21 @@ export default function AdminAttendancePage() {
                         <StatusBadge status={item.status} size="sm" />
                       </td>
                       <td className="py-4 px-4 text-zinc-300">{item.notes || '—'}</td>
+                      <td className="py-4 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAttendance(item.id)}
+                          disabled={deletingId === item.id}
+                          className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 transition cursor-pointer disabled:opacity-50"
+                          title="Delete attendance entry"
+                        >
+                          {deletingId === item.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

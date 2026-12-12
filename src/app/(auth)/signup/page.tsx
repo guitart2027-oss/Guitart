@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { BrandIcon } from '@/components/shared/BrandLogo';
 import { StudentLevel } from '@/lib/types';
+import { isValidMobile, cleanMobileNumber, isStudentProfileComplete } from '@/lib/utils';
 import {
   Music,
   Eye,
@@ -30,7 +31,7 @@ export default function SignupPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
-  const [dateOfBirth, setDateOfBirth] = useState('2002-05-15');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [level, setLevel] = useState<StudentLevel>('Beginner');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -40,18 +41,25 @@ export default function SignupPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
 
-  // If already logged in, redirect directly to dashboard
+  // If already logged in, redirect directly to appropriate portal
   useEffect(() => {
     if (!isAuthLoading && currentUser) {
       if (currentUser.role === 'admin' || activeRole === 'admin') {
         router.replace('/admin/dashboard');
       } else if (currentUser.status === 'Active') {
-        router.replace('/student/dashboard');
+        if (!isStudentProfileComplete(currentUser)) {
+          router.replace('/student/profile?complete=1');
+        } else {
+          router.replace('/student/dashboard');
+        }
       } else if (currentUser.status === 'Pending') {
         router.replace('/waiting-approval');
       } else if (currentUser.status === 'Rejected') {
         router.replace('/waiting-approval?status=rejected');
+      } else if (currentUser.status === 'Inactive') {
+        router.replace('/waiting-approval?status=inactive');
       }
     }
   }, [currentUser, activeRole, isAuthLoading, router]);
@@ -60,8 +68,14 @@ export default function SignupPage() {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!fullName.trim() || !email.trim() || !mobile.trim() || !password || !confirmPassword) {
-      setErrorMsg('Please fill in all required fields.');
+    const cleanedMobile = cleanMobileNumber(mobile);
+    if (!fullName.trim() || !email.trim() || !cleanedMobile || !dateOfBirth.trim() || !password || !confirmPassword) {
+      setErrorMsg('Please fill in all required fields including mobile number and date of birth.');
+      return;
+    }
+
+    if (!isValidMobile(cleanedMobile)) {
+      setErrorMsg('Please enter a valid 11-digit mobile number (e.g. 01712345678).');
       return;
     }
 
@@ -82,12 +96,13 @@ export default function SignupPage() {
         fullName: fullName.trim(),
         email: email.trim(),
         password,
-        mobile: mobile.trim(),
-        dateOfBirth,
+        mobile: cleanedMobile,
+        dateOfBirth: dateOfBirth.trim(),
         level,
       });
 
       if (res.success) {
+        setSuccessMsg('Student registration submitted! Redirecting to approval status page...');
         setIsSuccess(true);
         setTimeout(() => {
           router.push('/waiting-approval');
@@ -102,31 +117,44 @@ export default function SignupPage() {
     }
   };
 
+  // Unified Continue with Google:
+  // Logs in existing enrolled students/admin normally, or enrolls a brand-new Gmail automatically
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
     setErrorMsg('');
     try {
-      const res = await signupWithGoogle({
-        level,
-        mobile: mobile.trim(),
-        dateOfBirth,
-      });
+      const res = await signupWithGoogle();
       if (res.success) {
+        setSuccessMsg(
+          res.isNewUser
+            ? 'New enrollment submitted with Google! Redirecting to approval & profile setup...'
+            : res.role === 'admin' || res.status === 'Active'
+            ? 'Existing account found — signed in with Google! Launching your portal...'
+            : `Existing account found (Status: ${res.status}). Redirecting...`
+        );
         setIsSuccess(true);
         setTimeout(() => {
           if (res.role === 'admin') {
             router.push('/admin/dashboard');
           } else if (res.status === 'Active') {
-            router.push('/student/dashboard');
+            if (res.user && !isStudentProfileComplete(res.user)) {
+              router.push('/student/profile?complete=1');
+            } else {
+              router.push('/student/dashboard');
+            }
+          } else if (res.status === 'Rejected') {
+            router.push('/waiting-approval?status=rejected');
+          } else if (res.status === 'Inactive') {
+            router.push('/waiting-approval?status=inactive');
           } else {
             router.push('/waiting-approval');
           }
         }, 600);
       } else {
-        setErrorMsg(res.error || 'Google sign-up could not be completed.');
+        setErrorMsg(res.error || 'Google authentication could not be completed.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Google sign-up failed.');
+      setErrorMsg(err?.message || 'Google authentication failed.');
     } finally {
       setIsLoading(false);
     }
@@ -172,7 +200,7 @@ export default function SignupPage() {
         {isSuccess && (
           <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs font-medium flex items-center gap-3 animate-fade-in">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            <span>Student registration submitted! Redirecting to approval status page...</span>
+            <span>{successMsg || 'Student registration submitted! Redirecting to approval status page...'}</span>
           </div>
         )}
 
@@ -248,7 +276,7 @@ export default function SignupPage() {
           {/* Date of Birth */}
           <div className="space-y-1.5">
             <label className="block text-xs font-mono font-bold text-zinc-200 uppercase tracking-wider">
-              Date of Birth
+              Date of Birth <span className="text-amber-400 font-bold">*</span>
             </label>
             <div className="relative group">
               <Calendar className="w-4 h-4 text-zinc-400 group-focus-within:text-amber-400 absolute left-3.5 top-3.5 transition-colors pointer-events-none" />
@@ -256,6 +284,7 @@ export default function SignupPage() {
                 type="date"
                 value={dateOfBirth}
                 onChange={(e) => setDateOfBirth(e.target.value)}
+                required
                 className="w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-950/90 border border-zinc-700/80 text-white text-sm font-medium focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25 transition shadow-inner [color-scheme:dark]"
               />
             </div>

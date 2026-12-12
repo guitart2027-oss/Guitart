@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import {
   Users,
@@ -44,12 +45,37 @@ export default function AdminDashboardPage() {
   const pendingPayments = orders.filter((o) => o.paymentStatus === 'Pending');
   const totalOrders = orders.length;
 
-  const chartData = [
-    { month: 'Jan', students: 12, revenue: 18500 },
-    { month: 'Feb', students: 18, revenue: 26400 },
-    { month: 'Mar', students: 29, revenue: 41200 },
-    { month: 'Apr', students: 45, revenue: 68900 },
-  ];
+  const chartData = React.useMemo(() => {
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const now = new Date();
+    const buckets: { key: string; month: string; students: number; revenue: number }[] = [];
+
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      buckets.push({
+        key,
+        month: `${monthNames[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`,
+        students: 0,
+        revenue: 0,
+      });
+    }
+
+    students.forEach((std) => {
+      const regKey = (std.registrationDate || '').slice(0, 7);
+      const bucket = buckets.find((b) => b.key === regKey);
+      if (bucket) bucket.students += 1;
+    });
+
+    orders.forEach((ord) => {
+      if (ord.orderStatus === 'Cancelled') return;
+      const ordKey = (ord.createdAt || '').slice(0, 7);
+      const bucket = buckets.find((b) => b.key === ordKey);
+      if (bucket) bucket.revenue += Number(ord.totalAmount) || 0;
+    });
+
+    return buckets;
+  }, [students, orders]);
 
   return (
     <div className="space-y-8">
@@ -170,13 +196,10 @@ export default function AdminDashboardPage() {
                   className="p-4 rounded-2xl bg-zinc-900/95 border border-zinc-800 flex items-center justify-between gap-4 shadow-md"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={
-                        student.avatarUrl ||
-                        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                      }
-                      alt={student.fullName}
-                      className="w-10 h-10 rounded-xl object-cover border border-amber-500/40 shrink-0"
+                    <UserAvatar
+                      src={student.avatarUrl}
+                      name={student.fullName}
+                      className="w-10 h-10 rounded-xl border border-amber-500/40 shrink-0"
                     />
                     <div className="space-y-0.5 min-w-0">
                       <p className="text-xs font-bold text-white truncate">{student.fullName}</p>
@@ -316,31 +339,35 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="divide-y divide-zinc-800/80">
-              {students.slice(0, 4).map((std) => (
-                <div key={std.id} className="py-3 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={std.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'}
-                      alt={std.fullName}
-                      className="w-9 h-9 rounded-full object-cover border border-amber-500/30"
-                    />
-                    <div>
-                      <p className="text-xs font-bold text-white">{std.fullName}</p>
-                      <p className="text-[10px] text-zinc-400">{std.email}</p>
+              {students.length === 0 ? (
+                <p className="py-6 text-center text-xs text-zinc-500">No students enrolled yet.</p>
+              ) : (
+                students.slice(0, 4).map((std) => (
+                  <div key={std.id} className="py-3 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <UserAvatar
+                        src={std.avatarUrl}
+                        name={std.fullName}
+                        className="w-9 h-9 rounded-full border border-amber-500/30"
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-white">{std.fullName}</p>
+                        <p className="text-[10px] text-zinc-400">{std.email}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <StatusBadge status={std.level || 'Beginner'} size="sm" />
+                      <Link
+                        href={`/admin/students/${std.id}`}
+                        className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 text-xs font-bold transition"
+                      >
+                        Access Matrix →
+                      </Link>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={std.level || 'Beginner'} size="sm" />
-                    <Link
-                      href={`/admin/students/${std.id}`}
-                      className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 text-xs font-bold transition"
-                    >
-                      Access Matrix →
-                    </Link>
-                  </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
 
@@ -357,21 +384,25 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="divide-y divide-zinc-800/80">
-              {orders.slice(0, 4).map((order) => (
-                <div key={order.id} className="py-3 flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-white">{order.id} — {order.customerName}</p>
-                    <p className="text-[10px] text-zinc-400 font-mono">
-                      {formatCurrency(order.totalAmount)} ({order.paymentMethod})
-                    </p>
-                  </div>
+              {orders.length === 0 ? (
+                <p className="py-6 text-center text-xs text-zinc-500">No merchandise orders placed yet.</p>
+              ) : (
+                orders.slice(0, 4).map((order) => (
+                  <div key={order.id} className="py-3 flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-white">{order.id} — {order.customerName}</p>
+                      <p className="text-[10px] text-zinc-400 font-mono">
+                        {formatCurrency(order.totalAmount)} ({order.paymentMethod})
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={order.paymentStatus} size="sm" />
-                    <StatusBadge status={order.orderStatus} size="sm" />
+                    <div className="flex items-center gap-2">
+                      <StatusBadge status={order.paymentStatus} size="sm" />
+                      <StatusBadge status={order.orderStatus} size="sm" />
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>

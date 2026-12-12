@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useStore } from '@/context/StoreContext';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 import {
   Star,
   Quote,
@@ -51,12 +52,10 @@ export const StudentReviewModal: React.FC<StudentReviewModalProps> = ({ isOpen, 
 
   if (!isOpen) return null;
 
-  const isStudent = activeRole === 'student' || currentUser?.role === 'student';
+  const canReview = currentUser?.role === 'student' && currentUser?.status === 'Active';
   const studentName = currentUser?.fullName || 'Guitart Student';
   const studentLevel = currentUser?.level ? `${currentUser.level} Student` : 'Guitar Student';
-  const studentAvatar =
-    currentUser?.avatarUrl ||
-    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
+  const studentAvatar = currentUser?.avatarUrl || '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,34 +145,38 @@ export const StudentReviewModal: React.FC<StudentReviewModalProps> = ({ isOpen, 
           </div>
         )}
 
-        {!isStudent && !currentUser ? (
+        {!canReview ? (
           <div className="p-6 rounded-2xl bg-zinc-950/80 border border-zinc-800 text-center space-y-4">
             <p className="text-sm text-zinc-300">
-              Reviews can only be submitted by enrolled students with an active Guitart account.
+              {currentUser && currentUser.role === 'student' && currentUser.status !== 'Active'
+                ? 'Your student account must be approved and active before you can submit a review.'
+                : 'Reviews can only be submitted by enrolled students with an active Guitart account.'}
             </p>
-            <div className="flex justify-center gap-3">
-              <a
-                href="/login"
-                className="px-5 py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-bold text-xs hover:bg-amber-400 transition"
-              >
-                Log In to Review
-              </a>
-              <a
-                href="/signup"
-                className="px-5 py-2.5 rounded-xl bg-zinc-800 text-zinc-200 font-bold text-xs hover:bg-zinc-700 transition"
-              >
-                Enroll as Student
-              </a>
-            </div>
+            {!currentUser && (
+              <div className="flex justify-center gap-3">
+                <a
+                  href="/login"
+                  className="px-5 py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-bold text-xs hover:bg-amber-400 transition"
+                >
+                  Log In to Review
+                </a>
+                <a
+                  href="/signup"
+                  className="px-5 py-2.5 rounded-xl bg-zinc-800 text-zinc-200 font-bold text-xs hover:bg-zinc-700 transition"
+                >
+                  Enroll as Student
+                </a>
+              </div>
+            )}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Student Preview Info */}
             <div className="p-4 rounded-2xl bg-zinc-950/80 border border-zinc-800/80 flex items-center gap-3.5">
-              <img
+              <UserAvatar
                 src={studentAvatar}
-                alt={studentName}
-                className="w-12 h-12 rounded-full object-cover border-2 border-amber-500/40"
+                name={studentName}
+                className="w-12 h-12 rounded-full border-2 border-amber-500/40 shrink-0"
               />
               <div className="min-w-0 flex-1">
                 <h4 className="text-sm font-bold text-white flex items-center gap-1.5 truncate">

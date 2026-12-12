@@ -92,10 +92,13 @@ export const PublicNavbar: React.FC = () => {
                 </Link>
               ) : mounted && activeRole === 'student' && currentUser ? (
                 <Link
-                  href="/student/dashboard"
+                  href={currentUser.status === 'Active' ? '/student/dashboard' : '/waiting-approval'}
                   className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm transition flex items-center gap-2"
                 >
-                  <User className="w-4 h-4" /> Dashboard ({currentUser?.fullName?.split(' ')[0]})
+                  <User className="w-4 h-4" />{' '}
+                  {currentUser.status === 'Active'
+                    ? `Dashboard (${currentUser?.fullName?.split(' ')[0]})`
+                    : `Status: ${currentUser.status}`}
                 </Link>
               ) : !isAuthPage ? (
                 <div className="flex items-center gap-2">
@@ -187,11 +190,21 @@ export const PublicNavbar: React.FC = () => {
             <div className="pt-4 border-t border-zinc-800 flex flex-col gap-2">
               {mounted && currentUser ? (
                 <Link
-                  href={currentUser.role === 'admin' ? '/admin/dashboard' : '/student/dashboard'}
+                  href={
+                    currentUser.role === 'admin'
+                      ? '/admin/dashboard'
+                      : currentUser.status === 'Active'
+                      ? '/student/dashboard'
+                      : '/waiting-approval'
+                  }
                   onClick={() => setMobileMenuOpen(false)}
                   className="w-full py-2.5 rounded-xl bg-amber-500 text-zinc-950 font-bold text-center text-sm"
                 >
-                  Go to Portal
+                  {currentUser.role === 'admin'
+                    ? 'Go to Admin Portal'
+                    : currentUser.status === 'Active'
+                    ? 'Go to Portal'
+                    : `Account Status (${currentUser.status})`}
                 </Link>
               ) : !isAuthPage ? (
                 <>

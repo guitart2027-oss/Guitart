@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { formatCurrency, isValidMobile } from '@/lib/utils';
+import { ProductImage } from '@/components/shared/SafeMedia';
 import { PaymentMethod, Coupon } from '@/lib/types';
 import {
   CreditCard,
@@ -122,7 +123,7 @@ export default function ProfessionalCheckoutPage() {
     setCouponSuccessMsg('');
   };
 
-  const handleSubmitOrder = (e: React.FormEvent) => {
+  const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -142,9 +143,8 @@ export default function ProfessionalCheckoutPage() {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
-      const newOrder = placeOrder({
+    try {
+      const newOrder = await placeOrder({
         studentId: currentUser?.id || 'guest',
         customerName,
         customerMobile,
@@ -161,8 +161,14 @@ export default function ProfessionalCheckoutPage() {
         bKashTransactionId: paymentMethod === 'bKash' ? bKashTxId : undefined,
         bKashSenderMobile: paymentMethod === 'bKash' ? bKashSender : undefined,
       });
-      setPlacedOrder(newOrder);
-    }, 800);
+      if (newOrder) {
+        setPlacedOrder(newOrder);
+      } else {
+        setErrorMsg('Could not place your order right now. Please try again.');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -567,11 +573,9 @@ export default function ProfessionalCheckoutPage() {
               {cart.map((item) => (
                 <div key={item.product.id} className="pt-3.5 first:pt-0 flex items-center justify-between gap-3 text-sm">
                   <div className="flex items-center gap-3 overflow-hidden">
-                    <img
-                      src={item.product.images[0]}
-                      alt={item.product.name}
-                      className="w-12 h-12 rounded-xl object-cover bg-zinc-950 border border-zinc-800 shrink-0"
-                    />
+                    <div className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 shrink-0">
+                      <ProductImage src={item.product.images?.[0]} alt={item.product.name} compact />
+                    </div>
                     <div className="truncate">
                       <p className="font-semibold text-white truncate text-xs">{item.product.name}</p>
                       <p className="text-[11px] text-zinc-400 mt-0.5">

@@ -57,8 +57,29 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 body {
   background-color: var(--background);
   color: var(--foreground);
-  font-family: var(--font-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-family: var(--font-cms-sans), system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   overflow-x: hidden;
+}
+
+/* CMS Dynamic Typography Font Families */
+.cms-font-sans {
+  font-family: var(--font-cms-sans), system-ui, -apple-system, sans-serif;
+}
+.cms-font-display {
+  font-family: var(--font-cms-display), var(--font-cms-sans), sans-serif;
+}
+.cms-font-editorial {
+  font-family: var(--font-cms-editorial), Georgia, serif;
+}
+.cms-font-stage {
+  font-family: var(--font-cms-stage), Impact, sans-serif;
+  letter-spacing: 0.015em;
+}
+.cms-font-classic {
+  font-family: var(--font-cms-classic), Georgia, serif;
+}
+.cms-font-mono {
+  font-family: var(--font-cms-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 /* Custom scrollbars */

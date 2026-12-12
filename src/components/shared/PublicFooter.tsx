@@ -6,7 +6,6 @@ import { useStore } from '@/context/StoreContext';
 import { Music, Mail, Phone, MapPin } from 'lucide-react';
 import { BrandIcon } from '@/components/shared/BrandLogo';
 import { SocialIcon } from '@/components/shared/SocialIcon';
-import { DEFAULT_SOCIAL_LINKS } from '@/lib/mockData';
 
 export const PublicFooter: React.FC = () => {
   const { platformSettings, adminName } = useStore();
@@ -16,7 +15,7 @@ export const PublicFooter: React.FC = () => {
   const academyAddress = platformSettings?.address || 'Banani, Dhaka-1213, Bangladesh';
 
   // Get active configured social media links
-  const socialLinks = (platformSettings?.socialLinks || DEFAULT_SOCIAL_LINKS).filter(
+  const socialLinks = (platformSettings?.socialLinks || []).filter(
     (item) => item.isEnabled && item.url && item.url.trim().length > 0
   );
 

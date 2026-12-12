@@ -1,37 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/mongodb';
 import UserModel from '@/models/User';
-import { MOCK_STUDENTS } from '@/lib/mockData';
 
-async function seedUsersIfEmpty() {
-  try {
-    for (const s of MOCK_STUDENTS) {
-      const exists = await UserModel.findOne({ email: s.email.toLowerCase().trim() });
-      if (!exists) {
-        await UserModel.create({
-          firebaseUid: s.id,
-          email: s.email.toLowerCase().trim(),
-          fullName: s.fullName,
-          role: s.role,
-          mobile: s.mobile,
-          dateOfBirth: s.dateOfBirth || '',
-          level: s.level || 'Beginner',
-          registrationDate: s.registrationDate,
-          status: s.status || 'Active',
-          avatarUrl: s.avatarUrl,
-        });
-      }
-    }
-  } catch (seedErr) {
-    console.warn('⚠️ Notice during user auto-seeding:', seedErr);
-  }
-}
+export const dynamic = 'force-dynamic';
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
 
 // GET /api/users?role=student
 export async function GET(req: NextRequest) {
   try {
     await connectToDatabase();
-    await seedUsersIfEmpty();
 
     const { searchParams } = new URL(req.url);
     const role = searchParams.get('role');
@@ -41,30 +23,40 @@ export async function GET(req: NextRequest) {
     if (role && role !== 'All') query.role = role;
     if (status && status !== 'All') query.status = status;
 
-    const users = await UserModel.find(query).sort({ registrationDate: -1 }).lean();
+    const users = await UserModel.find(query).sort({ registrationDate: -1, createdAt: -1 }).lean();
 
-    return NextResponse.json({
-      success: true,
-      users: users.map((u) => ({
-        id: u._id.toString(),
-        firebaseUid: u.firebaseUid,
-        email: u.email,
-        fullName: u.fullName,
-        role: u.role,
-        mobile: u.mobile,
-        dateOfBirth: u.dateOfBirth,
-        level: u.level,
-        registrationDate: u.registrationDate,
-        status: u.status,
-        avatarUrl: u.avatarUrl,
-      })),
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        users: users.map((u) => {
+          const validLevel =
+            u.level === 'Beginner' || u.level === 'Intermediate' || u.level === 'Advanced'
+              ? u.level
+              : undefined;
+          return {
+            id: u._id.toString(),
+            firebaseUid: u.firebaseUid,
+            email: u.email,
+            fullName: u.fullName,
+            role: u.role,
+            mobile: u.mobile || '',
+            dateOfBirth: u.dateOfBirth || '',
+            level: validLevel,
+            levelLocked: typeof u.levelLocked === 'boolean' ? u.levelLocked : Boolean(validLevel),
+            googleAuthDisabled: Boolean(u.googleAuthDisabled),
+            registrationDate: u.registrationDate,
+            status: u.status,
+            avatarUrl: u.avatarUrl || '',
+          };
+        }),
+      },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    console.warn('⚠️ GET /api/users notice (serving fallback roster while DB is offline):', error?.message || error);
-    return NextResponse.json({
-      success: true,
-      fallback: true,
-      users: MOCK_STUDENTS,
-    });
+    console.error('GET /api/users error:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to fetch users' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }

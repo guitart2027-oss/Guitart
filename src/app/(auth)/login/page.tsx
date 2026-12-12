@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { BrandIcon } from '@/components/shared/BrandLogo';
+import { isStudentProfileComplete } from '@/lib/utils';
 import {
   Music,
   Eye,
@@ -27,7 +28,6 @@ function LoginForm() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [isCapsLockOn, setIsCapsLockOn] = useState(false);
 
@@ -35,43 +35,33 @@ function LoginForm() {
   const [errorMsg, setErrorMsg] = useState('');
   const [isNotRegistered, setIsNotRegistered] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
 
-  // If already logged in, redirect directly to dashboard
+  // If already logged in, redirect directly to appropriate page
   useEffect(() => {
     if (!isAuthLoading && currentUser) {
       if (currentUser.role === 'admin' || activeRole === 'admin') {
         router.replace(redirectUrl || '/admin/dashboard');
       } else if (currentUser.status === 'Active') {
-        router.replace(redirectUrl || '/student/dashboard');
+        if (!isStudentProfileComplete(currentUser)) {
+          router.replace('/student/profile?complete=1');
+        } else {
+          router.replace(redirectUrl || '/student/dashboard');
+        }
       } else if (currentUser.status === 'Pending') {
         router.replace('/waiting-approval');
       } else if (currentUser.status === 'Rejected') {
         router.replace('/waiting-approval?status=rejected');
+      } else if (currentUser.status === 'Inactive') {
+        router.replace('/waiting-approval?status=inactive');
       }
     }
   }, [currentUser, activeRole, isAuthLoading, redirectUrl, router]);
 
-  // Check for remembered email or query parameter on mount
+  // Pre-fill email only if passed via query parameter
   useEffect(() => {
-    try {
-      const isRemembered = localStorage.getItem('guitart_remember_me');
-      if (isRemembered !== null) {
-        setRememberMe(isRemembered === 'true');
-      }
-
-      const savedEmail = localStorage.getItem('guitart_remembered_email');
-      if (savedEmail) {
-        if (savedEmail.includes('castle.local') || savedEmail.includes('admin@')) {
-          localStorage.removeItem('guitart_remembered_email');
-        } else if (savedEmail) {
-          setEmail(savedEmail);
-        }
-      }
-      if (queryEmail) {
-        setEmail(queryEmail);
-      }
-    } catch (e) {
-      console.warn('localStorage error', e);
+    if (queryEmail) {
+      setEmail(queryEmail);
     }
   }, [queryEmail]);
 
@@ -101,20 +91,27 @@ function LoginForm() {
     setIsLoading(true);
 
     try {
-      const res = await login(email.trim(), password, rememberMe);
+      const res = await login(email.trim(), password);
 
       if (res.success) {
+        setSuccessMsg('Authentication successful! Launching dashboard...');
         setIsSuccess(true);
 
         setTimeout(() => {
           if (res.role === 'admin') {
             router.push(redirectUrl || '/admin/dashboard');
           } else if (res.status === 'Active') {
-            router.push(redirectUrl || '/student/dashboard');
+            if (res.user && !isStudentProfileComplete(res.user)) {
+              router.push('/student/profile?complete=1');
+            } else {
+              router.push(redirectUrl || '/student/dashboard');
+            }
           } else if (res.status === 'Pending') {
             router.push('/waiting-approval');
           } else if (res.status === 'Rejected') {
             router.push('/waiting-approval?status=rejected');
+          } else if (res.status === 'Inactive') {
+            router.push('/waiting-approval?status=inactive');
           } else if (redirectUrl) {
             router.push(redirectUrl);
           } else {
@@ -131,24 +128,38 @@ function LoginForm() {
     }
   };
 
-  // Google OAuth sign-in via Firebase (only permitted if already registered)
+  // Unified Continue with Google:
+  // Logs in existing enrolled students/admin normally, or enrolls a brand-new Gmail automatically
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
     setErrorMsg('');
     setIsNotRegistered(false);
     try {
-      const res = await loginWithGoogle(rememberMe);
+      const res = await loginWithGoogle();
       if (res.success) {
+        setSuccessMsg(
+          res.isNewUser
+            ? 'New enrollment created with Google! Redirecting to approval & profile setup...'
+            : res.role === 'admin' || res.status === 'Active'
+            ? 'Signed in with Google! Launching your portal...'
+            : `Signed in with Google (Status: ${res.status}). Redirecting...`
+        );
         setIsSuccess(true);
         setTimeout(() => {
           if (res.role === 'admin') {
             router.push(redirectUrl || '/admin/dashboard');
           } else if (res.status === 'Active') {
-            router.push(redirectUrl || '/student/dashboard');
+            if (res.user && !isStudentProfileComplete(res.user)) {
+              router.push('/student/profile?complete=1');
+            } else {
+              router.push(redirectUrl || '/student/dashboard');
+            }
           } else if (res.status === 'Pending') {
             router.push('/waiting-approval');
           } else if (res.status === 'Rejected') {
             router.push('/waiting-approval?status=rejected');
+          } else if (res.status === 'Inactive') {
+            router.push('/waiting-approval?status=inactive');
           } else if (redirectUrl) {
             router.push(redirectUrl);
           } else {
@@ -159,10 +170,10 @@ function LoginForm() {
         if (res.notFound) {
           setIsNotRegistered(true);
         }
-        setErrorMsg(res.error || 'Google sign-in could not be completed.');
+        setErrorMsg(res.error || 'Google authentication could not be completed.');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Google sign-in failed.');
+      setErrorMsg(err?.message || 'Google authentication failed.');
     } finally {
       setIsLoading(false);
     }
@@ -222,7 +233,7 @@ function LoginForm() {
         {isSuccess && (
           <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs font-medium flex items-center gap-3 animate-fade-in">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            <span>Authentication successful! Launching dashboard...</span>
+            <span>{successMsg || 'Authentication successful! Launching dashboard...'}</span>
           </div>
         )}
 
@@ -301,22 +312,6 @@ function LoginForm() {
                 <span>⚠️</span> Caps Lock is active.
               </p>
             )}
-          </div>
-
-          {/* Remember Me */}
-          <div className="flex items-center justify-between pt-1">
-            <label className="flex items-center gap-2.5 cursor-pointer text-xs text-zinc-300 select-none">
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 rounded border-zinc-700 bg-zinc-950 text-amber-500 focus:ring-amber-500/20 focus:ring-offset-zinc-950 accent-amber-500 cursor-pointer"
-              />
-              <span className="flex items-center gap-1.5">
-                <span>Remember me on this device</span>
-                <span className="text-[10px] text-amber-400 font-mono font-medium">(10 days)</span>
-              </span>
-            </label>
           </div>
 
           {/* Submit Button */}

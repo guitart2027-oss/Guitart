@@ -326,6 +326,10 @@ function ResetPasswordForm() {
                 </div>
               </div>
 
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200/90 leading-relaxed">
+                After saving your new password, you will log in with your email and password. Continue with Google will be disabled for this account.
+              </div>
+
               <button
                 type="submit"
                 disabled={isLoading}

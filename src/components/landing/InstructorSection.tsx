@@ -5,10 +5,22 @@ import { Award, Music, ShieldCheck, Flame, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
 export const InstructorSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
   const { adminName, cmsSections } = useStore();
   const sectionData = data || cmsSections.find((s) => s.id === 'sec-instructor');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'left');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
 
   const imageUrl =
     sectionData?.imageUrl && sectionData.imageUrl.trim().length > 0
@@ -16,13 +28,10 @@ export const InstructorSection: React.FC<{ data?: HomepageSection }> = ({ data }
       : 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=800&q=80';
 
   const rawTitle = sectionData?.title || `Meet Your Mentor — ${adminName}`;
-  const title = rawTitle.replace(/Ershad Zaman/g, adminName);
   const rawSubtitle = sectionData?.subtitle || 'Instructor Spotlight';
-  const subtitle = rawSubtitle.replace(/Ershad Zaman/g, adminName);
   const rawContent =
     sectionData?.content ||
     `Renowned for signature melodic solos, lightning alternate picking, and soulful bend vibrato, ${adminName} has influenced an entire generation of guitarists in Bangladesh and abroad.`;
-  const content = rawContent.replace(/Ershad Zaman/g, adminName);
 
   const buttonText = sectionData?.buttonText;
   const buttonLink = sectionData?.buttonLink || '#testimonials';
@@ -37,6 +46,7 @@ export const InstructorSection: React.FC<{ data?: HomepageSection }> = ({ data }
               <img
                 src={imageUrl}
                 alt={`${adminName} Guitarist`}
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-transparent" />
@@ -51,17 +61,33 @@ export const InstructorSection: React.FC<{ data?: HomepageSection }> = ({ data }
           </div>
 
           {/* Bio & Credentials Right */}
-          <div className="lg:col-span-7 space-y-6">
+          <div className={`lg:col-span-7 space-y-6 ${alignClass}`}>
             <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
-              {subtitle}
+              <RichCmsText
+                text={rawSubtitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </div>
 
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
-              {title}
+            <h2
+              className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight leading-tight`}
+            >
+              <RichCmsText
+                text={rawTitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </h2>
 
-            <p className="text-base text-zinc-300 leading-relaxed font-light whitespace-pre-line">
-              {content}
+            <p
+              className={`text-base text-zinc-300 leading-relaxed font-light whitespace-pre-line ${bodyFontClass}`}
+            >
+              <RichCmsText
+                text={rawContent}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </p>
 
             {buttonText && buttonLink && (

@@ -1,20 +1,27 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { StudentLevel } from '@/lib/types';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { EmptyState } from '@/components/shared/EmptyState';
+import { UserAvatar, LessonThumbnail } from '@/components/shared/SafeMedia';
 import { formatDate, isLessonUnlockedForStudent } from '@/lib/utils';
-import { Lock, Unlock, ArrowLeft, CheckSquare, Square, ShieldCheck, User, CheckCircle2, Ban, ChevronDown, Loader2 } from 'lucide-react';
+import { Lock, Unlock, ArrowLeft, CheckSquare, Square, ShieldCheck, ChevronDown, Loader2, BookOpen, Sparkles } from 'lucide-react';
 
 export default function StudentAccessMatrixPage() {
   const params = useParams();
   const studentId = params.id as string;
 
-  const { users, lessons, lessonAccess, toggleLessonAccess, bulkSetLessonAccess, updateUserStatus, updateUser } = useStore();
+  const { users, lessons, lessonAccess, toggleLessonAccess, bulkSetLessonAccess, updateUserStatus, updateUser, refreshLessons, refreshLessonAccess } = useStore();
+
+  useEffect(() => {
+    refreshLessons();
+    refreshLessonAccess();
+  }, [refreshLessons, refreshLessonAccess]);
 
   const student = users.find((u) => u.id === studentId);
 
@@ -99,10 +106,10 @@ export default function StudentAccessMatrixPage() {
         {/* Student Overview Info Card */}
         <div className="p-6 rounded-3xl bg-zinc-900 border border-zinc-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 shadow-xl">
           <div className="flex items-center gap-4">
-            <img
-              src={student.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'}
-              alt={student.fullName}
-              className="w-14 h-14 rounded-2xl object-cover border border-amber-500/40"
+            <UserAvatar
+              src={student.avatarUrl}
+              name={student.fullName}
+              className="w-14 h-14 rounded-2xl border border-amber-500/40"
             />
             <div>
               <h2 className="text-lg font-bold text-white">{student.fullName}</h2>
@@ -235,7 +242,14 @@ export default function StudentAccessMatrixPage() {
           </h3>
 
           <div className="divide-y divide-zinc-800/80 text-xs">
-            {lessons.map((lesson) => {
+            {lessons.length === 0 ? (
+              <EmptyState
+                icon={<BookOpen className="w-8 h-8" />}
+                title="No Curriculum Lessons Available"
+                description="Create lessons under Admin → Lessons first to assign student permissions."
+              />
+            ) : (
+            lessons.map((lesson) => {
               const isUnlocked = isLessonUnlockedForStudent(lesson, student, users, lessonAccess);
               const isSelected = selectedLessonIds.includes(lesson.id);
 
@@ -249,7 +263,7 @@ export default function StudentAccessMatrixPage() {
                   <div className="flex items-center gap-3">
                     <button
                       onClick={() => handleToggleSelect(lesson.id)}
-                      className="text-zinc-400 hover:text-amber-400"
+                      className="text-zinc-400 hover:text-amber-400 cursor-pointer"
                     >
                       {isSelected ? (
                         <CheckSquare className="w-4 h-4 text-amber-400" />
@@ -258,12 +272,26 @@ export default function StudentAccessMatrixPage() {
                       )}
                     </button>
 
+                    <div className="w-14 h-9 rounded-lg overflow-hidden border border-zinc-800 bg-zinc-950 shrink-0 hidden sm:block">
+                      <LessonThumbnail
+                        thumbnail={lesson.thumbnail}
+                        videoUrl={lesson.videoUrl}
+                        title={lesson.title}
+                        compact
+                      />
+                    </div>
+
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-zinc-400">
                           Lesson #{lesson.lessonNumber.toString().padStart(2, '0')}
                         </span>
                         <StatusBadge status={lesson.level} size="sm" />
+                        {lesson.isPublic && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 inline-flex items-center gap-1">
+                            <Sparkles className="w-2.5 h-2.5" /> Public Preview
+                          </span>
+                        )}
                       </div>
                       <h4 className="text-sm font-bold text-white mt-0.5">{lesson.title}</h4>
                     </div>
@@ -272,9 +300,17 @@ export default function StudentAccessMatrixPage() {
                   <div className="flex items-center gap-4">
                     <StatusBadge status={isUnlocked ? 'Unlocked' : 'Locked'} />
 
+                    {lesson.isPublic ? (
+                      <span
+                        className="px-3 py-2 rounded-xl bg-amber-500/10 text-amber-300 border border-amber-500/30 font-mono text-[11px] font-bold"
+                        title="Public homepage lessons are unlocked for everyone. Untick 'Publish to Homepage' in Lessons to control per-student access."
+                      >
+                        Public Access
+                      </span>
+                    ) : (
                     <button
                       onClick={() => toggleLessonAccess(student.id, lesson.id)}
-                      className={`px-4 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 shadow-md ${
+                      className={`px-4 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 shadow-md cursor-pointer ${
                         isUnlocked
                           ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
                           : 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
@@ -292,10 +328,12 @@ export default function StudentAccessMatrixPage() {
                         </>
                       )}
                     </button>
+                    )}
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
           </div>
         </div>
       </div>

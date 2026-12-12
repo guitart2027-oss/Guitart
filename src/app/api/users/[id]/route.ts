@@ -2,7 +2,38 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import UserModel from '@/models/User';
-import { MOCK_STUDENTS } from '@/lib/mockData';
+import LessonAccessModel from '@/models/LessonAccess';
+import LessonProgressModel from '@/models/LessonProgress';
+import AttendanceModel from '@/models/Attendance';
+
+export const dynamic = 'force-dynamic';
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
+const VALID_LEVELS = new Set(['Beginner', 'Intermediate', 'Advanced']);
+
+function serializeUser(u: any) {
+  const validLevel = VALID_LEVELS.has(u.level) ? u.level : undefined;
+  return {
+    id: u._id.toString(),
+    firebaseUid: u.firebaseUid,
+    email: u.email,
+    fullName: u.fullName,
+    role: u.role,
+    mobile: u.mobile || '',
+    dateOfBirth: u.dateOfBirth || '',
+    level: validLevel,
+    levelLocked: typeof u.levelLocked === 'boolean' ? u.levelLocked : Boolean(validLevel),
+    googleAuthDisabled: Boolean(u.googleAuthDisabled),
+    registrationDate: u.registrationDate,
+    status: u.status,
+    avatarUrl: u.avatarUrl || '',
+  };
+}
 
 // GET /api/users/[id]
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -21,36 +52,21 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       }).lean();
     }
     if (!user) {
-      const mockUser = MOCK_STUDENTS.find(
-        (m) => m.id === id || m.email.toLowerCase() === id.toLowerCase()
+      return NextResponse.json(
+        { success: false, error: 'User not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
       );
-      if (mockUser) {
-        return NextResponse.json({
-          success: true,
-          user: mockUser,
-        });
-      }
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    return NextResponse.json({
-      success: true,
-      user: {
-        id: user._id.toString(),
-        firebaseUid: user.firebaseUid,
-        email: user.email,
-        fullName: user.fullName,
-        role: user.role,
-        mobile: user.mobile,
-        dateOfBirth: user.dateOfBirth,
-        level: user.level,
-        registrationDate: user.registrationDate,
-        status: user.status,
-        avatarUrl: user.avatarUrl,
-      },
-    });
+    return NextResponse.json(
+      { success: true, user: serializeUser(user) },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    return NextResponse.json({ error: error?.message || 'Failed to fetch user' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to fetch user' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }
 
@@ -58,123 +74,90 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: rawId } = await params;
   const id = decodeURIComponent(rawId).trim();
-  let body: any = {};
   try {
-    body = await req.json();
+    const body = await req.json();
     await connectToDatabase();
+
+    let existingDoc: any = null;
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      existingDoc = await UserModel.findById(id).lean();
+    }
+    if (!existingDoc) {
+      const searchTerms: any[] = [{ firebaseUid: id }];
+      if (body.email) searchTerms.push({ email: String(body.email).toLowerCase().trim() });
+      if (id.includes('@')) searchTerms.push({ email: id.toLowerCase().trim() });
+      existingDoc = await UserModel.findOne({ $or: searchTerms }).lean();
+    }
+
+    if (!existingDoc) {
+      return NextResponse.json(
+        { success: false, error: 'User not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    const isSelfProfileUpdate = Boolean(body.isSelfProfileUpdate);
+    const existingLevelLocked =
+      typeof existingDoc.levelLocked === 'boolean'
+        ? existingDoc.levelLocked
+        : VALID_LEVELS.has(existingDoc.level);
 
     const allowedFields: Record<string, unknown> = {};
     if (body.fullName !== undefined) allowedFields.fullName = body.fullName;
     if (body.mobile !== undefined) allowedFields.mobile = body.mobile;
     if (body.dateOfBirth !== undefined) allowedFields.dateOfBirth = body.dateOfBirth;
-    if (body.level !== undefined) allowedFields.level = body.level;
     if (body.avatarUrl !== undefined) allowedFields.avatarUrl = body.avatarUrl;
-    if (body.status !== undefined) allowedFields.status = body.status;
-    if (body.role !== undefined) allowedFields.role = body.role;
 
-    let userDoc: any = null;
-
-    // 1. Try finding by MongoDB ObjectId if valid
-    if (mongoose.Types.ObjectId.isValid(id)) {
-      userDoc = await UserModel.findByIdAndUpdate(id, allowedFields, { new: true, runValidators: true }).lean();
-    }
-
-    // 2. Try finding by firebaseUid or email
-    if (!userDoc) {
-      const searchTerms: any[] = [{ firebaseUid: id }];
-      if (body.email) searchTerms.push({ email: body.email.toLowerCase().trim() });
-      if (id.includes('@')) searchTerms.push({ email: id.toLowerCase().trim() });
-
-      userDoc = await UserModel.findOneAndUpdate(
-        { $or: searchTerms },
-        allowedFields,
-        { new: true, runValidators: true }
-      ).lean();
-    }
-
-    // 3. If student was from mock data and not in DB yet, upsert them
-    if (!userDoc) {
-      const mockStudent = MOCK_STUDENTS.find(
-        (m) => m.id === id || (body.email && m.email.toLowerCase() === body.email.toLowerCase())
-      );
-      if (mockStudent) {
-        userDoc = await UserModel.findOneAndUpdate(
-          { email: (body.email || mockStudent.email).toLowerCase().trim() },
-          {
-            firebaseUid: mockStudent.id,
-            email: (body.email || mockStudent.email).toLowerCase().trim(),
-            fullName: body.fullName || mockStudent.fullName,
-            role: mockStudent.role,
-            mobile: body.mobile || mockStudent.mobile,
-            dateOfBirth: mockStudent.dateOfBirth || '',
-            level: body.level || mockStudent.level || 'Beginner',
-            registrationDate: mockStudent.registrationDate,
-            status: body.status || mockStudent.status || 'Active',
-            avatarUrl: mockStudent.avatarUrl,
-            ...allowedFields,
-          },
-          { upsert: true, new: true, runValidators: true }
-        ).lean();
-      } else if (body.email) {
-        userDoc = await UserModel.findOneAndUpdate(
-          { email: body.email.toLowerCase().trim() },
-          {
-            email: body.email.toLowerCase().trim(),
-            fullName: body.fullName || 'Student',
-            role: body.role || 'student',
-            status: body.status || 'Active',
-            level: body.level || 'Beginner',
-            ...allowedFields,
-          },
-          { upsert: true, new: true, runValidators: true }
-        ).lean();
+    if (isSelfProfileUpdate) {
+      // Student can set Guitar Skill Level strictly ONE TIME if not yet locked; afterwards only Admin can update it
+      if (body.level !== undefined && VALID_LEVELS.has(body.level) && !existingLevelLocked) {
+        allowedFields.level = body.level;
+        allowedFields.levelLocked = true;
       }
+    } else {
+      // Admin update
+      if (body.level !== undefined && VALID_LEVELS.has(body.level)) {
+        allowedFields.level = body.level;
+        allowedFields.levelLocked = true;
+      }
+      if (body.status !== undefined) allowedFields.status = body.status;
+      if (body.role !== undefined) allowedFields.role = body.role;
     }
+
+    const userDoc = await UserModel.findByIdAndUpdate(
+      existingDoc._id,
+      { $set: allowedFields },
+      { returnDocument: 'after', runValidators: true }
+    ).lean();
 
     if (!userDoc) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
+      return NextResponse.json(
+        { success: false, error: 'User not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    return NextResponse.json({
-      success: true,
-      user: {
-        id: userDoc._id.toString(),
-        firebaseUid: userDoc.firebaseUid,
-        email: userDoc.email,
-        fullName: userDoc.fullName,
-        role: userDoc.role,
-        mobile: userDoc.mobile,
-        dateOfBirth: userDoc.dateOfBirth,
-        level: userDoc.level,
-        registrationDate: userDoc.registrationDate,
-        status: userDoc.status,
-        avatarUrl: userDoc.avatarUrl,
-      },
-    });
+    return NextResponse.json(
+      { success: true, user: serializeUser(userDoc) },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    console.warn('⚠️ PATCH /api/users/[id] notice (updated in offline/local state):', error?.message || error);
-    return NextResponse.json({
-      success: true,
-      offline: true,
-      user: {
-        id,
-        email: body.email || '',
-        fullName: body.fullName || '',
-        status: body.status || 'Active',
-        level: body.level || 'Beginner',
-      },
-    });
+    console.error('PATCH /api/users/[id] error:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to update user' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }
 
-// DELETE /api/users/[id] — permanently removes user from database
+// DELETE /api/users/[id] — permanently removes user and related records from database
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: rawId } = await params;
   const id = decodeURIComponent(rawId).trim();
   try {
     await connectToDatabase();
-    
-    let deletedUser = null;
+
+    let deletedUser: any = null;
     if (mongoose.Types.ObjectId.isValid(id)) {
       deletedUser = await UserModel.findByIdAndDelete(id).lean();
     }
@@ -184,9 +167,36 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       }).lean();
     }
 
-    return NextResponse.json({ success: true, message: 'User permanently deleted from database' });
+    if (!deletedUser) {
+      return NextResponse.json(
+        { success: false, error: 'User not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    const identifiers = Array.from(
+      new Set([
+        deletedUser._id.toString(),
+        deletedUser.firebaseUid,
+        deletedUser.email?.toLowerCase(),
+      ].filter(Boolean))
+    );
+
+    await Promise.all([
+      LessonAccessModel.deleteMany({ studentId: { $in: identifiers } }),
+      LessonProgressModel.deleteMany({ studentId: { $in: identifiers } }),
+      AttendanceModel.deleteMany({ studentId: { $in: identifiers } }),
+    ]);
+
+    return NextResponse.json(
+      { success: true, message: 'User permanently deleted from database' },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    console.warn('⚠️ DELETE /api/users/[id] notice (deleted from local state while DB is offline):', error?.message || error);
-    return NextResponse.json({ success: true, offline: true, message: 'User deleted from local state' });
+    console.error('DELETE /api/users/[id] error:', error);
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to delete user' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }

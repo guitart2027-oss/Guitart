@@ -1,51 +1,64 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { Megaphone, X, Sparkles, AlertCircle, Info } from 'lucide-react';
 
 export const GlobalNoticePopup: React.FC = () => {
-  const { noticeBoard } = useStore();
+  const { noticeBoard, isPlatformLoading } = useStore();
+  const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+
+  const isAdminRoute = pathname?.startsWith('/admin') ?? false;
+  const isBroadcastEnabled =
+    noticeBoard?.isActive === true &&
+    Boolean(noticeBoard?.title?.trim()) &&
+    Boolean(noticeBoard?.message?.trim());
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    if (!mounted || !noticeBoard?.isActive || !noticeBoard?.title?.trim()) {
+    // Strictly show ONLY when broadcast is explicitly enabled with valid title & message (and never over /admin)
+    if (!mounted || isPlatformLoading || isAdminRoute || !isBroadcastEnabled) {
       setIsOpen(false);
       return;
     }
 
-    // Check if current version was already dismissed by user in this session
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const noticeKey = `guitart_notice_dismissed_${noticeBoard.updatedAt || 'v1'}`;
+      const noticeKey = `guitart_notice_dismissed_${noticeBoard.updatedAt || noticeBoard.title}`;
       const dismissed = sessionStorage.getItem(noticeKey);
       if (!dismissed) {
-        // Small 800ms delay so the initial page render is smooth before popup appears
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
           setIsOpen(true);
         }, 800);
-        return () => clearTimeout(timer);
+      } else {
+        setIsOpen(false);
       }
     } catch (e) {
       console.warn('sessionStorage notice check notice:', e);
     }
-  }, [mounted, noticeBoard]);
+
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [mounted, isPlatformLoading, isAdminRoute, isBroadcastEnabled, noticeBoard?.updatedAt, noticeBoard?.title]);
 
   const handleDismiss = () => {
     setIsOpen(false);
     try {
-      const noticeKey = `guitart_notice_dismissed_${noticeBoard?.updatedAt || 'v1'}`;
+      const noticeKey = `guitart_notice_dismissed_${noticeBoard?.updatedAt || noticeBoard?.title || 'v1'}`;
       sessionStorage.setItem(noticeKey, 'true');
     } catch (e) {
       console.warn('Could not save notice dismissal', e);
     }
   };
 
-  if (!isOpen || !noticeBoard?.isActive || !noticeBoard?.title?.trim()) {
+  if (!mounted || !isOpen || isAdminRoute || !isBroadcastEnabled) {
     return null;
   }
 
@@ -96,7 +109,9 @@ export const GlobalNoticePopup: React.FC = () => {
             {getNoticeIcon()}
           </div>
 
-          <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[10px] font-mono font-bold uppercase tracking-wider ${getBadgeStyle()}`}>
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-[10px] font-mono font-bold uppercase tracking-wider ${getBadgeStyle()}`}
+          >
             <span>{noticeBoard.type || 'Announcement'}</span>
           </div>
 

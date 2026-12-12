@@ -6,7 +6,8 @@ import { useStore } from '@/context/StoreContext';
 import { User, UserStatus, StudentLevel } from '@/lib/types';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { EmptyState } from '@/components/shared/EmptyState';
-import { formatDate, isLessonUnlockedForStudent } from '@/lib/utils';
+import { UserAvatar } from '@/components/shared/SafeMedia';
+import { formatDate, getStudentIdentifiers, isLessonUnlockedForStudent } from '@/lib/utils';
 import {
   Users,
   Search,
@@ -158,9 +159,10 @@ export default function AdminStudentsPage() {
     ];
 
     const rows = exportData.map((std) => {
+      const stdIds = getStudentIdentifiers(std, users);
       const unlockedCount = lessons.filter((l) => isLessonUnlockedForStudent(l, std, users, lessonAccess)).length;
-      const completedCount = lessonProgress.filter((lp) => lp.studentId === std.id && lp.status === 'Completed').length;
-      const studentAttendance = attendance.filter((a) => a.studentId === std.id);
+      const completedCount = lessonProgress.filter((lp) => stdIds.includes(lp.studentId) && lp.status === 'Completed').length;
+      const studentAttendance = attendance.filter((a) => stdIds.includes(a.studentId));
       const totalAttendance = studentAttendance.length;
       const presentAttendance = studentAttendance.filter((a) => a.status === 'Present').length;
 
@@ -403,13 +405,10 @@ export default function AdminStudentsPage() {
                             className="flex items-center gap-3 text-left group/name cursor-pointer focus:outline-none"
                             title="Click to view all profile info filled up by this student"
                           >
-                            <img
-                              src={
-                                student.avatarUrl ||
-                                'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                              }
-                              alt={student.fullName}
-                              className="w-8 h-8 rounded-full object-cover border border-amber-500/30 group-hover/name:border-amber-400 group-hover/name:scale-105 transition shrink-0"
+                            <UserAvatar
+                              src={student.avatarUrl}
+                              name={student.fullName}
+                              className="w-8 h-8 rounded-full border border-amber-500/30 group-hover/name:border-amber-400 group-hover/name:scale-105 transition shrink-0"
                             />
                             <span className="font-bold text-white group-hover/name:text-amber-300 transition whitespace-nowrap">
                               {student.fullName}
@@ -430,19 +429,28 @@ export default function AdminStudentsPage() {
                             ) : (
                               <div className="relative inline-flex items-center group">
                                 <select
-                                  value={student.level || 'Beginner'}
-                                  onChange={(e) =>
-                                    handleLevelChange(student.id, e.target.value as StudentLevel)
-                                  }
+                                  value={student.level || ''}
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      handleLevelChange(student.id, e.target.value as StudentLevel);
+                                    }
+                                  }}
                                   title="Change student level (syncs live to database)"
                                   className={`appearance-none cursor-pointer pl-6 pr-7 py-1 rounded-full text-xs font-semibold border transition outline-none shadow-sm ${
                                     student.level === 'Advanced'
                                       ? 'bg-purple-950/70 text-purple-300 border-purple-500/40 hover:border-purple-400 hover:bg-purple-900/60'
                                       : student.level === 'Intermediate'
                                       ? 'bg-amber-950/70 text-amber-300 border-amber-500/40 hover:border-amber-400 hover:bg-amber-900/60'
-                                      : 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-900/60'
+                                      : student.level === 'Beginner'
+                                      ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/40 hover:border-emerald-400 hover:bg-emerald-900/60'
+                                      : 'bg-zinc-900 text-zinc-400 border-zinc-700 hover:border-amber-500/50'
                                   }`}
                                 >
+                                  {!student.level && (
+                                    <option value="" disabled className="bg-zinc-950 text-zinc-400">
+                                      Not Set
+                                    </option>
+                                  )}
                                   <option value="Beginner" className="bg-zinc-950 text-emerald-400 font-semibold py-1">
                                     Beginner
                                   </option>
@@ -459,7 +467,9 @@ export default function AdminStudentsPage() {
                                       ? 'bg-purple-400'
                                       : student.level === 'Intermediate'
                                       ? 'bg-amber-400'
-                                      : 'bg-emerald-400'
+                                      : student.level === 'Beginner'
+                                      ? 'bg-emerald-400'
+                                      : 'bg-zinc-500'
                                   }`}
                                 />
                                 <ChevronDown className="w-3.5 h-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none group-hover:text-white transition" />
@@ -563,13 +573,10 @@ export default function AdminStudentsPage() {
             {/* Modal Header with Avatar and Basic Info */}
             <div className="flex items-start justify-between border-b border-zinc-800 pb-5">
               <div className="flex items-center gap-4">
-                <img
-                  src={
-                    selectedStudentForDetails.avatarUrl ||
-                    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                  }
-                  alt={selectedStudentForDetails.fullName}
-                  className="w-16 h-16 rounded-2xl object-cover border-2 border-amber-500/40 shadow-lg shrink-0"
+                <UserAvatar
+                  src={selectedStudentForDetails.avatarUrl}
+                  name={selectedStudentForDetails.fullName}
+                  className="w-16 h-16 rounded-2xl border-2 border-amber-500/40 shadow-lg shrink-0"
                 />
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -618,7 +625,16 @@ export default function AdminStudentsPage() {
                   Completed Lessons
                 </span>
                 <span className="text-lg font-black text-emerald-400">
-                  {lessonProgress.filter((lp) => lp.studentId === selectedStudentForDetails.id && lp.status === 'Completed').length}
+                  {lessons
+                    .filter((l) => isLessonUnlockedForStudent(l, selectedStudentForDetails, users, lessonAccess))
+                    .filter((l) =>
+                      lessonProgress.some(
+                        (lp) =>
+                          getStudentIdentifiers(selectedStudentForDetails, users).includes(lp.studentId) &&
+                          lp.lessonId === l.id &&
+                          lp.status === 'Completed'
+                      )
+                    ).length}
                 </span>
               </div>
 
@@ -627,7 +643,14 @@ export default function AdminStudentsPage() {
                   Attendance Recorded
                 </span>
                 <span className="text-lg font-black text-purple-400">
-                  {attendance.filter((a) => a.studentId === selectedStudentForDetails.id && a.status === 'Present').length} Sessions
+                  {(() => {
+                    const stdIds = getStudentIdentifiers(selectedStudentForDetails, users);
+                    const total = attendance.filter((a) => stdIds.includes(a.studentId)).length;
+                    const attended = attendance.filter(
+                      (a) => stdIds.includes(a.studentId) && (a.status === 'Present' || a.status === 'Late')
+                    ).length;
+                    return total > 0 ? `${attended} / ${total}` : '0 Sessions';
+                  })()}
                 </span>
               </div>
             </div>
@@ -714,10 +737,19 @@ export default function AdminStudentsPage() {
                       Guitar Skill Level (Live Sync)
                     </label>
                     <select
-                      value={selectedStudentForDetails.level || 'Beginner'}
-                      onChange={(e) => handleLevelChange(selectedStudentForDetails.id, e.target.value as StudentLevel)}
+                      value={selectedStudentForDetails.level || ''}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          handleLevelChange(selectedStudentForDetails.id, e.target.value as StudentLevel);
+                        }
+                      }}
                       className="w-full py-2 px-3 rounded-xl bg-zinc-950 border border-zinc-700 text-amber-300 font-bold text-xs focus:outline-none focus:border-amber-500"
                     >
+                      {!selectedStudentForDetails.level && (
+                        <option value="" disabled>
+                          Not Set
+                        </option>
+                      )}
                       <option value="Beginner">Beginner</option>
                       <option value="Intermediate">Intermediate</option>
                       <option value="Advanced">Advanced</option>
@@ -794,13 +826,10 @@ export default function AdminStudentsPage() {
               </p>
 
               <div className="p-3.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center gap-3">
-                <img
-                  src={
-                    studentToDelete.avatarUrl ||
-                    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                  }
-                  alt={studentToDelete.fullName}
-                  className="w-10 h-10 rounded-xl object-cover border border-zinc-700 shrink-0"
+                <UserAvatar
+                  src={studentToDelete.avatarUrl}
+                  name={studentToDelete.fullName}
+                  className="w-10 h-10 rounded-xl border border-zinc-700 shrink-0"
                 />
                 <div>
                   <h4 className="text-sm font-bold text-white">{studentToDelete.fullName}</h4>

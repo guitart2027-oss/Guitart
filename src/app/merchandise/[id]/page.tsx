@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { formatCurrency } from '@/lib/utils';
+import { ProductImage } from '@/components/shared/SafeMedia';
 import { ShoppingBag, ArrowLeft, Plus, Minus, ShieldCheck, Truck, ArrowRight, Check } from 'lucide-react';
 
 export default function PublicProductDetailPage() {
@@ -12,8 +13,12 @@ export default function PublicProductDetailPage() {
   const router = useRouter();
   const productId = params.id as string;
 
-  const { products, addToCart } = useStore();
-  const product = products.find((p) => p.id === productId);
+  const { products, addToCart, currentUser } = useStore();
+  const foundProduct = products.find((p) => p.id === productId);
+  const product =
+    foundProduct && (foundProduct.isActive || currentUser?.role === 'admin')
+      ? foundProduct
+      : undefined;
 
   const [quantity, setQuantity] = useState(1);
   const [isAdded, setIsAdded] = useState(false);
@@ -41,7 +46,7 @@ export default function PublicProductDetailPage() {
   };
 
   const relatedProducts = products
-    .filter((p) => p.id !== product.id && (p.category === product.category || p.isActive))
+    .filter((p) => p.id !== product.id && p.isActive)
     .slice(0, 3);
 
   return (
@@ -64,8 +69,8 @@ export default function PublicProductDetailPage() {
         {/* Image Gallery Left */}
         <div className="space-y-4">
           <div className="aspect-square rounded-3xl overflow-hidden bg-zinc-900 border border-zinc-800 shadow-2xl relative">
-            <img
-              src={product.images[0]}
+            <ProductImage
+              src={product.images?.[0]}
               alt={product.name}
               className="w-full h-full object-cover"
             />
@@ -167,8 +172,8 @@ export default function PublicProductDetailPage() {
                 className="p-4 rounded-2xl bg-zinc-900 border border-zinc-800 hover:border-amber-500/40 transition group space-y-3"
               >
                 <div className="aspect-video rounded-xl overflow-hidden bg-zinc-950">
-                  <img
-                    src={p.images[0]}
+                  <ProductImage
+                    src={p.images?.[0]}
                     alt={p.name}
                     className="w-full h-full object-cover group-hover:scale-105 transition"
                   />

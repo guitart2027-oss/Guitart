@@ -1,6 +1,18 @@
-# 🎸 Guitart Academy
+<p align="center">
+  <img src="./public/guitart-banner.svg" alt="Guitart — Official Guitar School Banner" width="100%" />
+</p>
 
-A full-stack guitar learning platform built with **Next.js (App Router)**. It combines a public marketing site, a student portal (lessons, progress, attendance, merchandise, orders) and an admin dashboard (approvals, students, billing, CMS, reviews, orders and more).
+<p align="center">
+  <img src="./public/logo.svg" alt="Guitart Official Logo" width="76" height="76" />
+</p>
+
+<h1 align="center">Guitart Academy</h1>
+
+<p align="center">
+  A full-stack guitar school &amp; learning platform built with <strong>Next.js (App Router)</strong>, combining a CMS-powered public site, a student learning portal (lessons, TABs, progress, attendance, merchandise, orders), and a comprehensive admin studio.
+</p>
+
+---
 
 ## ✨ Features
 
@@ -12,8 +24,8 @@ A full-stack guitar learning platform built with **Next.js (App Router)**. It co
 
 ### Authentication
 - Email/password sign-up and login (Firebase Auth + MongoDB sync)
-- **Continue with Google** sign-in / sign-up
-- "Remember me" sessions, forgot / reset password via Gmail SMTP
+- **Continue with Google** unified sign-in / sign-up with mandatory student profile completion (DOB, 11-digit mobile, & initial Guitar Skill Level)
+- Automatic **24-hour session expiration** and single-use Gmail SMTP password reset links (switching Google accounts to email + password login once reset)
 - Admin approval flow: new students are `Pending` until an admin approves them (`Active` / `Rejected`)
 
 ### Student portal (`/student/*`)
@@ -26,7 +38,7 @@ A full-stack guitar learning platform built with **Next.js (App Router)**. It co
 - Student management and approvals
 - Lesson, merchandise and order management
 - Attendance and billing management
-- CMS for landing page sections and site settings
+- CMS Studio with rich-text formatting (bold, italic, underline, highlights, custom Google Fonts), live preview, drag-and-drop ordering, and legal policies editor
 - Review moderation
 
 ## 🧰 Tech Stack
@@ -132,7 +144,7 @@ All variables live in `.env.local` (git-ignored). Use [`.env.example`](./.env.ex
 
 ```
 Guitart/
-├── public/                 # Static assets
+├── public/                 # Official Guitart logo (logo.svg, logo.png, apple-touch-icon.png, guitart-banner.svg) & static assets
 ├── src/
 │   ├── app/
 │   │   ├── (auth)/         # login, signup, forgot-password, reset-password

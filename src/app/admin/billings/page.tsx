@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { formatCurrency } from '@/lib/utils';
@@ -46,7 +46,13 @@ export default function AdminBillingsPage() {
     deleteCoupon,
     toggleCouponStatus,
     updateNoticeBoard,
+    refreshBilling,
+    addToast,
   } = useStore();
+
+  useEffect(() => {
+    refreshBilling();
+  }, [refreshBilling]);
 
   // --- Section 1: bKash Number & Delivery Fees State ---
   const [bKashNumber, setBKashNumber] = useState<string>(platformSettings?.bKashNumber || '01711-000000');
@@ -212,42 +218,91 @@ export default function AdminBillingsPage() {
   };
 
   // --- Section 3: Notice Board State ---
-  const [noticeActive, setNoticeActive] = useState<boolean>(noticeBoard?.isActive ?? false);
+  const [noticeActive, setNoticeActive] = useState<boolean>(noticeBoard?.isActive === true);
   const [noticeTitle, setNoticeTitle] = useState<string>(noticeBoard?.title || '');
   const [noticeMessage, setNoticeMessage] = useState<string>(noticeBoard?.message || '');
   const [noticeType, setNoticeType] = useState<'info' | 'warning' | 'announcement' | 'event'>(
     noticeBoard?.type || 'announcement'
   );
   const [isSavingNotice, setIsSavingNotice] = useState(false);
+  const [isTogglingBroadcast, setIsTogglingBroadcast] = useState(false);
   const [noticeSavedSuccess, setNoticeSavedSuccess] = useState(false);
+  const [noticeError, setNoticeError] = useState('');
   const [showLivePreviewModal, setShowLivePreviewModal] = useState(false);
 
+  const lastSyncedNoticeSigRef = useRef<string>('');
+
   useEffect(() => {
-    if (noticeBoard) {
-      setNoticeActive(noticeBoard.isActive);
-      setNoticeTitle(noticeBoard.title);
-      setNoticeMessage(noticeBoard.message);
-      setNoticeType(noticeBoard.type);
+    if (!noticeBoard) return;
+    const sig = JSON.stringify([
+      noticeBoard.isActive === true,
+      noticeBoard.title || '',
+      noticeBoard.message || '',
+      noticeBoard.type || 'announcement',
+      noticeBoard.updatedAt || '',
+    ]);
+    if (sig !== lastSyncedNoticeSigRef.current) {
+      lastSyncedNoticeSigRef.current = sig;
+      setNoticeActive(noticeBoard.isActive === true);
+      setNoticeTitle(noticeBoard.title || '');
+      setNoticeMessage(noticeBoard.message || '');
+      setNoticeType(noticeBoard.type || 'announcement');
     }
   }, [noticeBoard]);
 
+  const handleToggleBroadcast = async (nextActive: boolean) => {
+    setNoticeError('');
+    if (nextActive && (!noticeTitle.trim() || !noticeMessage.trim())) {
+      setNoticeError('Enter both a Notice Title and Message before enabling Live Broadcast.');
+      addToast('Enter a Notice Title and Message before enabling broadcast.', 'error');
+      return;
+    }
+
+    setNoticeActive(nextActive);
+    setIsTogglingBroadcast(true);
+    try {
+      const res = await updateNoticeBoard({
+        isActive: nextActive,
+        title: noticeTitle.trim(),
+        message: noticeMessage.trim(),
+        type: noticeType,
+        linkLabel: '',
+        linkUrl: '',
+      });
+      if (!res.success) {
+        setNoticeActive(!nextActive);
+      }
+    } finally {
+      setIsTogglingBroadcast(false);
+    }
+  };
+
   const handleSaveNotice = async (e: React.FormEvent) => {
     e.preventDefault();
+    setNoticeError('');
+
+    if (noticeActive && (!noticeTitle.trim() || !noticeMessage.trim())) {
+      setNoticeError('Notice Title and Message are required when Live Broadcast is enabled.');
+      return;
+    }
+
     setIsSavingNotice(true);
     setNoticeSavedSuccess(false);
 
-    await updateNoticeBoard({
-      isActive: noticeActive,
+    const res = await updateNoticeBoard({
+      isActive: noticeActive === true,
       title: noticeTitle.trim(),
       message: noticeMessage.trim(),
       type: noticeType,
-      linkLabel: undefined,
-      linkUrl: undefined,
+      linkLabel: '',
+      linkUrl: '',
     });
 
     setIsSavingNotice(false);
-    setNoticeSavedSuccess(true);
-    setTimeout(() => setNoticeSavedSuccess(false), 3500);
+    if (res.success) {
+      setNoticeSavedSuccess(true);
+      setTimeout(() => setNoticeSavedSuccess(false), 3500);
+    }
   };
 
   return (
@@ -679,11 +734,18 @@ export default function AdminBillingsPage() {
                 <span>Preview Popup</span>
               </button>
 
-              <label className="flex items-center gap-2 cursor-pointer select-none px-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800">
+              <label
+                className={`flex items-center gap-2 cursor-pointer select-none px-3.5 py-2 rounded-xl border transition ${
+                  noticeActive
+                    ? 'bg-emerald-500/10 border-emerald-500/40'
+                    : 'bg-zinc-950 border-zinc-800'
+                } ${isTogglingBroadcast ? 'opacity-60 pointer-events-none' : ''}`}
+              >
                 <input
                   type="checkbox"
                   checked={noticeActive}
-                  onChange={(e) => setNoticeActive(e.target.checked)}
+                  disabled={isTogglingBroadcast}
+                  onChange={(e) => handleToggleBroadcast(e.target.checked)}
                   className="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500/20 accent-amber-500 cursor-pointer"
                 />
                 <span
@@ -691,11 +753,22 @@ export default function AdminBillingsPage() {
                     noticeActive ? 'text-emerald-400' : 'text-zinc-400'
                   }`}
                 >
-                  {noticeActive ? 'Live Broadcasting Active' : 'Broadcast Disabled'}
+                  {isTogglingBroadcast
+                    ? 'Updating...'
+                    : noticeActive
+                    ? 'Live Broadcasting Active'
+                    : 'Broadcast Disabled'}
                 </span>
               </label>
             </div>
           </div>
+
+          {noticeError && (
+            <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{noticeError}</span>
+            </div>
+          )}
 
           <form onSubmit={handleSaveNotice} className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
@@ -704,30 +777,36 @@ export default function AdminBillingsPage() {
                 {/* Title */}
                 <div>
                   <label className="block text-xs text-zinc-300 font-semibold mb-1.5">
-                    Notice Title *
+                    Notice Title {noticeActive && <span className="text-amber-400">*</span>}
                   </label>
                   <input
                     type="text"
                     value={noticeTitle}
-                    onChange={(e) => setNoticeTitle(e.target.value)}
+                    onChange={(e) => {
+                      setNoticeTitle(e.target.value);
+                      if (noticeError) setNoticeError('');
+                    }}
                     placeholder="e.g. 🎸 Live Masterclass with Ershad Zaman!"
                     className="w-full px-4 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-xs font-medium focus:outline-none focus:border-amber-500"
-                    required
+                    required={noticeActive}
                   />
                 </div>
 
                 {/* Message */}
                 <div>
                   <label className="block text-xs text-zinc-300 font-semibold mb-1.5">
-                    Notice Message / Description *
+                    Notice Message / Description {noticeActive && <span className="text-amber-400">*</span>}
                   </label>
                   <textarea
                     rows={4}
                     value={noticeMessage}
-                    onChange={(e) => setNoticeMessage(e.target.value)}
+                    onChange={(e) => {
+                      setNoticeMessage(e.target.value);
+                      if (noticeError) setNoticeError('');
+                    }}
                     placeholder="Enter detailed notice content, schedule, or instructions for students..."
                     className="w-full px-4 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-xs font-medium focus:outline-none focus:border-amber-500"
-                    required
+                    required={noticeActive}
                   />
                 </div>
 
@@ -821,7 +900,9 @@ export default function AdminBillingsPage() {
                   ) : (
                     <>
                       <Save className="w-4 h-4" />
-                      <span>Save & Broadcast Notice</span>
+                      <span>
+                        {noticeActive ? 'Save & Broadcast Notice' : 'Save Notice (Broadcast Disabled)'}
+                      </span>
                     </>
                   )}
                 </button>

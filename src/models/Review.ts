@@ -37,8 +37,7 @@ const ReviewSchema = new Schema<IReviewDocument>(
     },
     avatar: {
       type: String,
-      default:
-        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
+      default: '',
     },
     rating: {
       type: Number,

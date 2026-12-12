@@ -1,19 +1,29 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
-import { HelpCircle, ArrowLeft, Calendar, Smartphone, Check, Copy, Info } from 'lucide-react';
+import { ArrowLeft, Calendar, Smartphone, Check, Copy } from 'lucide-react';
+import { RichCmsText, RichCmsDocument } from '@/components/shared/RichCmsText';
+import { getCmsFontClass } from '@/lib/cmsFormatting';
 
 export default function BkashFaqPage() {
-  const { legalPolicies, platformSettings } = useStore();
+  const { legalPolicies, platformSettings, adminName, refreshBilling } = useStore();
   const [copied, setCopied] = React.useState(false);
   const policy = legalPolicies?.bkashFaq;
+
+  useEffect(() => {
+    refreshBilling();
+  }, [refreshBilling]);
 
   const title = policy?.title || 'bKash Payment FAQ';
   const subtitle = policy?.subtitle || 'Step-by-step guidance for course enrollment payments, gear purchases, & TrxID verification.';
   const lastUpdated = policy?.lastUpdated || 'March 2026';
   const content = policy?.content || '';
+  const style = policy?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont || 'mono');
+  const bodyFontClass = getCmsFontClass(style?.bodyFont || 'sans');
+  const defaultHighlight = style?.highlightColor || 'amber';
   const bkashNumber = platformSettings?.bKashNumber || '01711-000000';
 
   const handleCopy = () => {
@@ -22,29 +32,6 @@ export default function BkashFaqPage() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  };
-
-  // Render markdown-like FAQ sections cleanly
-  const renderFormattedContent = (rawText: string) => {
-    const sections = rawText.split('### ');
-    return sections.map((sec, idx) => {
-      if (!sec.trim()) return null;
-      const lines = sec.split('\n');
-      const heading = lines[0];
-      const body = lines.slice(1).join('\n').trim();
-
-      return (
-        <div key={idx} className="p-6 sm:p-8 rounded-3xl bg-zinc-900/80 border border-zinc-800 space-y-4 shadow-xl">
-          <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-3 font-mono">
-            <span className="w-2 h-2 rounded-full bg-amber-400" />
-            <span>{heading}</span>
-          </h2>
-          <div className="text-sm text-zinc-300 leading-relaxed font-light space-y-3 whitespace-pre-line">
-            {body}
-          </div>
-        </div>
-      );
-    });
   };
 
   return (
@@ -63,11 +50,11 @@ export default function BkashFaqPage() {
             <Smartphone className="w-3.5 h-3.5" />
             <span>Payment & Billing Helpdesk</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight font-mono">
-            {title}
+          <h1 className={`text-3xl sm:text-4xl font-extrabold text-white tracking-tight ${titleFontClass}`}>
+            <RichCmsText text={title} defaultHighlight={defaultHighlight} replaceAdminName={adminName} />
           </h1>
-          <p className="text-sm sm:text-base text-zinc-400">
-            {subtitle}
+          <p className={`text-sm sm:text-base text-zinc-400 ${bodyFontClass}`}>
+            <RichCmsText text={subtitle} defaultHighlight={defaultHighlight} replaceAdminName={adminName} />
           </p>
           <div className="flex items-center gap-2 text-xs font-mono text-zinc-500 pt-1">
             <Calendar className="w-3.5 h-3.5 text-amber-400" />
@@ -106,7 +93,7 @@ export default function BkashFaqPage() {
 
       {/* Structured Content Sections */}
       <div className="space-y-6">
-        {renderFormattedContent(content)}
+        <RichCmsDocument content={content} style={style} replaceAdminName={adminName} />
       </div>
 
       {/* Support Contact Box */}

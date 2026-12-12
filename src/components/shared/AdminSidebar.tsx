@@ -21,6 +21,7 @@ import {
   Star,
 } from 'lucide-react';
 import { BrandIcon } from '@/components/shared/BrandLogo';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 
 export const AdminSidebar: React.FC = () => {
   const pathname = usePathname();
@@ -72,9 +73,17 @@ export const AdminSidebar: React.FC = () => {
         className="mx-4 my-4 p-3 rounded-2xl bg-amber-950/25 border border-amber-500/30 hover:border-amber-400 hover:bg-amber-950/40 transition flex items-center gap-3 group cursor-pointer shadow-md"
         title="Click to edit Administrator profile & settings"
       >
-        <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform shrink-0">
-          <Shield className="w-5 h-5" />
-        </div>
+        {currentUser?.avatarUrl ? (
+          <UserAvatar
+            src={currentUser.avatarUrl}
+            name={currentUser.fullName || adminName}
+            className="w-9 h-9 rounded-xl border border-amber-500/40 group-hover:scale-105 transition-transform shrink-0"
+          />
+        ) : (
+          <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 group-hover:scale-105 transition-transform shrink-0">
+            <Shield className="w-5 h-5" />
+          </div>
+        )}
         <div className="overflow-hidden min-w-0">
           <p className="text-xs font-bold text-white group-hover:text-amber-300 transition-colors truncate">
             {currentUser?.fullName || adminName}

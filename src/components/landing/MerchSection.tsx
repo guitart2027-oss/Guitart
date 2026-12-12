@@ -4,38 +4,79 @@ import React from 'react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { formatCurrency } from '@/lib/utils';
-import { ShoppingBag, ArrowRight, Check } from 'lucide-react';
+import { ProductImage } from '@/components/shared/SafeMedia';
+import { ShoppingBag, ArrowRight, Package } from 'lucide-react';
+import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
-export const MerchSection: React.FC = () => {
-  const { products, addToCart } = useStore();
+export const MerchSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
+  const { products, addToCart, cmsSections, adminName } = useStore();
+  const sectionData = data || cmsSections.find((s) => s.id === 'sec-merch');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'left');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
 
-  const featuredMerch = products.slice(0, 3);
+  const rawSubtitle = sectionData?.subtitle || 'Official Store';
+  const rawTitle = sectionData?.title || 'Guitart Gear & ==[gradient]Merchandise==';
+  const rawContent =
+    sectionData?.content ||
+    'Signature pick packs, handcrafted leather guitar straps, academy hoodies, & hardcover workbooks.';
+  const buttonText = sectionData?.buttonText || 'Browse Catalog';
+  const buttonLink = sectionData?.buttonLink || '/merchandise';
+
+  const featuredMerch = products.filter((p) => p.isActive).slice(0, 3);
 
   return (
     <section id="merchandise" className="py-24 bg-gradient-to-b from-zinc-950 via-zinc-900/60 to-zinc-950 border-b border-zinc-800/80 scroll-mt-20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-16 gap-6">
-          <div className="space-y-3 max-w-2xl">
+          <div className={`space-y-3 max-w-2xl ${alignClass}`}>
             <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
-              Official Store
+              <RichCmsText
+                text={rawSubtitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </div>
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-              Guitart Gear & <span className="text-amber-400">Merchandise</span>
+            <h2 className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight`}>
+              <RichCmsText
+                text={rawTitle}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </h2>
-            <p className="text-zinc-400 text-base">
-              Signature pick packs, handcrafted leather guitar straps, academy hoodies, & hardcover workbooks.
+            <p className={`text-zinc-400 text-base whitespace-pre-line ${bodyFontClass}`}>
+              <RichCmsText
+                text={rawContent}
+                defaultHighlight={defaultHighlight}
+                replaceAdminName={adminName}
+              />
             </p>
           </div>
 
           <Link
-            href="/merchandise"
+            href={buttonLink}
             className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-amber-400 font-bold text-sm transition self-start md:self-auto"
           >
-            <span>Browse Catalog</span>
+            <span>{buttonText}</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
 
+        {featuredMerch.length === 0 ? (
+          <div className="p-12 rounded-3xl bg-zinc-900 border border-zinc-800 text-center space-y-3">
+            <Package className="w-8 h-8 text-amber-400/60 mx-auto" />
+            <p className="text-sm text-zinc-400">Official academy merchandise will be listed here soon.</p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           {featuredMerch.map((product) => (
             <div
@@ -44,8 +85,8 @@ export const MerchSection: React.FC = () => {
             >
               <div>
                 <div className="aspect-square relative overflow-hidden bg-zinc-950">
-                  <img
-                    src={product.images[0]}
+                  <ProductImage
+                    src={product.images?.[0]}
                     alt={product.name}
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                   />
@@ -86,6 +127,7 @@ export const MerchSection: React.FC = () => {
             </div>
           ))}
         </div>
+        )}
       </div>
     </section>
   );

@@ -6,16 +6,24 @@ import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { EmptyState } from '@/components/shared/EmptyState';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { ProductImage } from '@/components/shared/SafeMedia';
+import { formatCurrency, formatDate, getStudentIdentifiers } from '@/lib/utils';
 import { ShoppingBag, CreditCard, Calendar, Truck, ArrowRight } from 'lucide-react';
 
 export default function StudentOrdersPage() {
-  const { orders, currentUser } = useStore();
+  const { orders, users, currentUser } = useStore();
 
-  const studentId = currentUser?.id || '';
+  const studentIdentifiers = getStudentIdentifiers(currentUser, users);
+  const currentEmail = (currentUser?.email || '').toLowerCase();
 
-  // Filter orders for student
-  const studentOrders = studentId ? orders.filter((o) => o.studentId === studentId) : [];
+  // Filter orders strictly for the logged-in student
+  const studentOrders = currentUser
+    ? orders.filter(
+        (o) =>
+          studentIdentifiers.includes(o.studentId) ||
+          (currentEmail && o.customerEmail && o.customerEmail.toLowerCase() === currentEmail)
+      )
+    : [];
 
   return (
     <div className="space-y-8">
@@ -63,11 +71,9 @@ export default function StudentOrdersPage() {
                   {order.items.map((item, idx) => (
                     <div key={idx} className="py-3 flex items-center justify-between gap-4">
                       <div className="flex items-center gap-3">
-                        <img
-                          src={item.product.images[0]}
-                          alt={item.product.name}
-                          className="w-12 h-12 rounded-xl object-cover bg-zinc-950 border border-zinc-800"
-                        />
+                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 shrink-0">
+                          <ProductImage src={item.product.images?.[0]} alt={item.product.name} compact />
+                        </div>
                         <div>
                           <p className="text-xs font-bold text-white">{item.product.name}</p>
                           <p className="text-[11px] text-zinc-400 font-mono">

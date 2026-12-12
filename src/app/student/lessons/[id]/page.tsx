@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { ProfileCompletionGate } from '@/components/shared/ProfileCompletionGate';
 import {
   Play,
   Pause,
@@ -22,13 +23,15 @@ import {
   Clock,
   ChevronDown,
   BookOpen,
+  Loader2,
 } from 'lucide-react';
 import {
   formatYouTubeEmbedUrl,
   formatGoogleDriveAudioUrl,
   formatGoogleDriveDownloadUrl,
-  isValidMobile,
+  getStudentProfileCompletion,
   isLessonUnlockedForStudent,
+  getStudentIdentifiers,
 } from '@/lib/utils';
 
 export default function StudentLessonDetailPage() {
@@ -36,22 +39,42 @@ export default function StudentLessonDetailPage() {
   const router = useRouter();
   const lessonId = params.id as string;
 
-  const { lessons, users, currentUser, lessonAccess, lessonProgress, markLessonProgress, addToast, adminName } = useStore();
+  const {
+    lessons,
+    users,
+    currentUser,
+    lessonAccess,
+    lessonProgress,
+    markLessonProgress,
+    addToast,
+    adminName,
+    isDataLoading,
+    refreshLessons,
+    refreshLessonAccess,
+    refreshLessonProgress,
+  } = useStore();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    refreshLessons();
+    refreshLessonAccess();
+    refreshLessonProgress();
+  }, [refreshLessons, refreshLessonAccess, refreshLessonProgress]);
 
-  const studentId = currentUser?.id || '';
-  const hasValidMobile = mounted ? isValidMobile(currentUser?.mobile || '') : true;
+  const studentIdentifiers = getStudentIdentifiers(currentUser, users);
+  const profileCompletion = mounted
+    ? getStudentProfileCompletion(currentUser, users)
+    : { isComplete: true, missingFields: [] };
   const lesson = lessons.find((l) => l.id === lessonId);
 
   // Check access
   const isUnlocked = lesson ? isLessonUnlockedForStudent(lesson, currentUser, users, lessonAccess) : false;
 
   // Check progress
-  const prog = lessonProgress.find((lp) => lp.studentId === studentId && lp.lessonId === lessonId);
+  const prog = lessonProgress.find(
+    (lp) => studentIdentifiers.includes(lp.studentId) && lp.lessonId === lessonId
+  );
   const currentStatus: 'Unlocked' | 'In Progress' | 'Completed' =
     (prog?.status as 'Unlocked' | 'In Progress' | 'Completed') || 'Unlocked';
 
@@ -111,6 +134,30 @@ export default function StudentLessonDetailPage() {
     audioRef.current.currentTime = pos * duration;
   };
 
+  // Mandatory Student Profile Completion Check (blocks viewing lesson even before checking unlock state)
+  if (mounted && currentUser?.role === 'student' && !profileCompletion.isComplete) {
+    return (
+      <div className="space-y-8">
+        <DashboardHeader
+          title="Profile Completion Required"
+          subtitle="Complete your student profile information before starting any lessons"
+        />
+        <div className="px-6">
+          <ProfileCompletionGate missingFields={profileCompletion.missingFields} />
+        </div>
+      </div>
+    );
+  }
+
+  if (isDataLoading && !lesson) {
+    return (
+      <div className="p-12 flex items-center justify-center gap-2 text-xs font-mono text-zinc-400">
+        <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+        <span>Loading lesson from database...</span>
+      </div>
+    );
+  }
+
   if (!lesson) {
     return (
       <div className="p-8 text-center space-y-4">
@@ -119,46 +166,6 @@ export default function StudentLessonDetailPage() {
         <Link href="/student/lessons" className="inline-block px-4 py-2 bg-amber-500 text-zinc-950 font-bold text-xs rounded-xl">
           Return to Lessons List
         </Link>
-      </div>
-    );
-  }
-
-  // Mobile Contact Number Mandatory Check
-  if (!hasValidMobile && currentUser?.role === 'student') {
-    return (
-      <div className="space-y-8">
-        <DashboardHeader
-          title="Mobile Number Verification Required"
-          subtitle="Complete your student profile to access lessons"
-        />
-        <div className="max-w-2xl mx-auto px-6 py-16 text-center space-y-6 bg-zinc-900 border border-amber-500/40 rounded-3xl backdrop-blur-md shadow-2xl animate-fade-in">
-          <div className="w-16 h-16 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto shadow-lg shadow-amber-950/40">
-            <Phone className="w-8 h-8 animate-pulse" />
-          </div>
-          <div className="space-y-2">
-            <span className="text-xs font-mono text-amber-400 font-bold uppercase tracking-wider">
-              Profile Action Required
-            </span>
-            <h2 className="text-2xl font-bold text-white">11-Digit Mobile Number Missing</h2>
-            <p className="text-xs text-zinc-300 max-w-md mx-auto leading-relaxed">
-              Academy policy requires all registered students to have a valid 11-digit mobile contact number before accessing curriculum masterclasses, streaming backing tracks, or downloading TAB notation.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-            <Link
-              href="/student/profile"
-              className="px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs transition shadow-lg shadow-amber-950/50 hover:scale-105 active:scale-95"
-            >
-              Update Mobile Number in Profile →
-            </Link>
-            <Link
-              href="/student/lessons"
-              className="px-5 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold text-xs transition"
-            >
-              Back to Lessons Catalog
-            </Link>
-          </div>
-        </div>
       </div>
     );
   }

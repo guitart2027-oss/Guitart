@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
   User,
   Lesson,
@@ -25,22 +25,22 @@ import {
   StudentReview,
 } from '@/lib/types';
 import {
-  MOCK_ADMIN,
-  MOCK_STUDENTS,
-  MOCK_LESSONS,
-  MOCK_LESSON_ACCESS,
-  MOCK_LESSON_PROGRESS,
-  MOCK_ATTENDANCE,
-  MOCK_PRODUCTS,
-  MOCK_ORDERS,
-  MOCK_CMS_SECTIONS,
+  DEFAULT_PLATFORM_SETTINGS,
+  DEFAULT_CMS_SECTIONS,
   DEFAULT_DELIVERY_FEES,
-  MOCK_COUPONS,
   DEFAULT_NOTICE_BOARD,
   DEFAULT_LEGAL_POLICIES,
-  DEFAULT_SOCIAL_LINKS,
-  MOCK_REVIEWS,
-} from '@/lib/mockData';
+} from '@/lib/defaults';
+import {
+  SESSION_STORAGE_KEY,
+  SESSION_TTL_MS,
+  StoredSession,
+  createTimedSession,
+  isSessionExpired,
+  getRemainingSessionMs,
+  updateSessionUserPreservingExpiry,
+  resolveFirebaseSessionExpiry,
+} from '@/lib/session';
 import {
   auth,
   isFirebaseConfigured,
@@ -49,7 +49,6 @@ import {
   loginWithFirebaseGoogle,
   loginWithFirebaseApple,
   logoutFromFirebase,
-  resetFirebasePassword,
 } from '@/lib/firebase';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 
@@ -64,6 +63,7 @@ interface StoreContextType {
   activeRole: 'student' | 'admin' | 'guest';
   adminName: string;
   isAuthLoading: boolean;
+  isDataLoading: boolean;
   users: User[];
   lessons: Lesson[];
   lessonAccess: LessonAccess[];
@@ -80,28 +80,77 @@ interface StoreContextType {
   removeToast: (id: string) => void;
 
   // Real Authentication actions
-  login: (email: string, password: string, rememberMe?: boolean) => Promise<{ success: boolean; role?: UserRole; status?: UserStatus; error?: string }>;
-  loginWithGoogle: (rememberMe?: boolean) => Promise<{ success: boolean; role?: UserRole; status?: UserStatus; notFound?: boolean; error?: string }>;
-  loginWithApple: (rememberMe?: boolean) => Promise<{ success: boolean; role?: UserRole; status?: UserStatus; notFound?: boolean; error?: string }>;
+  login: (
+    email: string,
+    password: string
+  ) => Promise<{ success: boolean; user?: User; role?: UserRole; status?: UserStatus; error?: string }>;
+  loginWithGoogle: () => Promise<{
+    success: boolean;
+    user?: User;
+    role?: UserRole;
+    status?: UserStatus;
+    isNewUser?: boolean;
+    notFound?: boolean;
+    error?: string;
+  }>;
+  loginWithApple: () => Promise<{
+    success: boolean;
+    user?: User;
+    role?: UserRole;
+    status?: UserStatus;
+    isNewUser?: boolean;
+    notFound?: boolean;
+    error?: string;
+  }>;
   signup: (userData: Partial<User>) => Promise<{ success: boolean; status?: UserStatus; error?: string }>;
-  signupWithGoogle: (extraData?: { level?: StudentLevel; mobile?: string; dateOfBirth?: string }) => Promise<{ success: boolean; role?: UserRole; status?: UserStatus; error?: string }>;
-  signupWithApple: (extraData?: { level?: StudentLevel; mobile?: string; dateOfBirth?: string }) => Promise<{ success: boolean; role?: UserRole; status?: UserStatus; error?: string }>;
+  signupWithGoogle: (extraData?: {
+    level?: StudentLevel;
+    mobile?: string;
+    dateOfBirth?: string;
+  }) => Promise<{
+    success: boolean;
+    user?: User;
+    role?: UserRole;
+    status?: UserStatus;
+    isNewUser?: boolean;
+    error?: string;
+  }>;
+  signupWithApple: (extraData?: {
+    level?: StudentLevel;
+    mobile?: string;
+    dateOfBirth?: string;
+  }) => Promise<{ success: boolean; user?: User; role?: UserRole; status?: UserStatus; error?: string }>;
   logout: () => Promise<void>;
   resetPassword: (email: string, newPassword?: string) => Promise<{ success: boolean; error?: string }>;
-  requestPasswordResetLink: (email: string) => Promise<{ success: boolean; resetUrl?: string; fullResetUrl?: string; token?: string; error?: string }>;
-  verifyPasswordResetToken: (token: string, email?: string) => Promise<{ success: boolean; valid: boolean; email?: string; remainingSeconds?: number; error?: string }>;
-  completePasswordReset: (token: string, email: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  requestPasswordResetLink: (
+    email: string
+  ) => Promise<{ success: boolean; resetUrl?: string; fullResetUrl?: string; token?: string; error?: string }>;
+  verifyPasswordResetToken: (
+    token: string,
+    email?: string
+  ) => Promise<{ success: boolean; valid: boolean; email?: string; remainingSeconds?: number; error?: string }>;
+  completePasswordReset: (
+    token: string,
+    email: string,
+    newPassword: string
+  ) => Promise<{ success: boolean; error?: string }>;
   refreshCurrentUser: () => Promise<User | null>;
   refreshUsers: () => Promise<User[]>;
+  refreshLessons: () => Promise<Lesson[]>;
+  refreshLessonAccess: () => Promise<LessonAccess[]>;
+  refreshLessonProgress: () => Promise<UserLessonProgress[]>;
+  refreshAttendance: () => Promise<Attendance[]>;
+  refreshCms: () => Promise<HomepageSection[]>;
+  refreshBilling: () => Promise<void>;
+  refreshAllData: () => Promise<void>;
   setUsers: React.Dispatch<React.SetStateAction<User[]>>;
-
-  // Deprecated demo role switchers (kept for backwards compatibility)
-  switchUserRole: (role: 'student' | 'admin' | 'guest') => void;
-  selectStudentUser: (studentId: string) => void;
 
   // Student profile & User management actions
   updateProfile: (data: Partial<User>) => Promise<{ success: boolean; error?: string }>;
-  updateUserPassword: (currentPassword?: string, newPassword?: string) => Promise<{ success: boolean; error?: string }>;
+  updateUserPassword: (
+    currentPassword?: string,
+    newPassword?: string
+  ) => Promise<{ success: boolean; error?: string }>;
   updateUserStatus: (studentId: string, status: UserStatus) => Promise<{ success: boolean; error?: string }>;
   approveUser: (studentId: string) => Promise<{ success: boolean; error?: string }>;
   denyUser: (studentId: string, reason?: string) => Promise<{ success: boolean; error?: string }>;
@@ -109,604 +158,886 @@ interface StoreContextType {
   deleteUser: (studentId: string) => Promise<{ success: boolean; error?: string }>;
 
   // Lesson actions
-  toggleLessonAccess: (studentId: string, lessonId: string) => void;
-  bulkSetLessonAccess: (studentId: string, lessonIds: string[], isUnlocked: boolean) => void;
-  markLessonProgress: (lessonId: string, status: 'Unlocked' | 'In Progress' | 'Completed') => void;
-  createLesson: (lesson: Omit<Lesson, 'id' | 'createdAt'>) => void;
-  updateLesson: (id: string, lesson: Partial<Lesson>) => void;
-  deleteLesson: (id: string) => void;
+  toggleLessonAccess: (studentId: string, lessonId: string) => Promise<{ success: boolean; error?: string }>;
+  bulkSetLessonAccess: (
+    studentId: string,
+    lessonIds: string[],
+    isUnlocked: boolean
+  ) => Promise<{ success: boolean; error?: string }>;
+  markLessonProgress: (lessonId: string, status: 'Unlocked' | 'In Progress' | 'Completed') => Promise<void>;
+  createLesson: (
+    lesson: Omit<Lesson, 'id' | 'createdAt'>
+  ) => Promise<{ success: boolean; lesson?: Lesson; error?: string }>;
+  updateLesson: (
+    id: string,
+    lesson: Partial<Lesson>
+  ) => Promise<{ success: boolean; lesson?: Lesson; error?: string }>;
+  deleteLesson: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // Attendance actions
-  recordAttendance: (attendanceData: Omit<Attendance, 'id'>) => void;
+  recordAttendance: (
+    attendanceData: Omit<Attendance, 'id'>
+  ) => Promise<{ success: boolean; attendance?: Attendance; error?: string }>;
+  deleteAttendance: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // Merchandise & Cart actions
   addToCart: (product: Product, quantity?: number) => void;
   removeFromCart: (productId: string) => void;
   updateCartQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
-  createProduct: (product: Omit<Product, 'id'>) => void;
-  updateProduct: (id: string, product: Partial<Product>) => void;
-  deleteProduct: (id: string) => void;
+  createProduct: (
+    product: Omit<Product, 'id'>
+  ) => Promise<{ success: boolean; product?: Product; error?: string }>;
+  updateProduct: (
+    id: string,
+    product: Partial<Product>
+  ) => Promise<{ success: boolean; product?: Product; error?: string }>;
+  deleteProduct: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // Order actions
-  placeOrder: (orderData: Omit<Order, 'id' | 'createdAt' | 'orderStatus' | 'paymentStatus'>) => Order;
-  verifyBkashPayment: (orderId: string) => void;
-  updateOrderStatus: (orderId: string, orderStatus: OrderStatus) => void;
-  updatePaymentStatus: (orderId: string, paymentStatus: PaymentStatus) => void;
+  placeOrder: (
+    orderData: Omit<Order, 'id' | 'createdAt' | 'orderStatus' | 'paymentStatus'>
+  ) => Promise<Order | null>;
+  verifyBkashPayment: (orderId: string) => Promise<void>;
+  updateOrderStatus: (orderId: string, orderStatus: OrderStatus) => Promise<void>;
+  updatePaymentStatus: (orderId: string, paymentStatus: PaymentStatus) => Promise<void>;
 
   // CMS actions
-  updateCmsSection: (id: string, data: Partial<HomepageSection>) => void;
-  toggleCmsSection: (id: string) => void;
-  moveCmsSection: (id: string, direction: 'up' | 'down') => void;
+  updateCmsSection: (
+    id: string,
+    data: Partial<HomepageSection>
+  ) => Promise<{ success: boolean; section?: HomepageSection; error?: string }>;
+  toggleCmsSection: (id: string) => Promise<{ success: boolean; error?: string }>;
+  moveCmsSection: (id: string, direction: 'up' | 'down') => Promise<{ success: boolean; error?: string }>;
+  reorderCmsSections: (orderedIds: string[]) => Promise<{ success: boolean; error?: string }>;
+  resetCmsSection: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // Platform & Branding actions
   platformSettings: PlatformSettings;
   isPlatformLoading: boolean;
-  updatePlatformSettings: (settings: Partial<PlatformSettings>) => void;
+  updatePlatformSettings: (settings: Partial<PlatformSettings>) => Promise<void>;
 
   // Billings: Delivery Fees, Coupons & Notice Board
   deliveryFees: DeliveryFees;
   coupons: Coupon[];
   noticeBoard: NoticeBoard;
   updateDeliveryFees: (fees: DeliveryFees) => Promise<{ success: boolean; error?: string }>;
-  createCoupon: (couponData: Omit<Coupon, 'id' | 'usageCount' | 'createdAt'>) => Promise<{ success: boolean; coupon?: Coupon; error?: string }>;
+  createCoupon: (
+    couponData: Omit<Coupon, 'id' | 'usageCount' | 'createdAt'>
+  ) => Promise<{ success: boolean; coupon?: Coupon; error?: string }>;
   updateCoupon: (id: string, data: Partial<Coupon>) => Promise<{ success: boolean; error?: string }>;
   deleteCoupon: (id: string) => Promise<{ success: boolean; error?: string }>;
   toggleCouponStatus: (id: string) => Promise<{ success: boolean; error?: string }>;
-  validateCoupon: (code: string, subtotal: number) => { valid: boolean; coupon?: Coupon; discount: number; error?: string };
+  validateCoupon: (
+    code: string,
+    subtotal: number
+  ) => { valid: boolean; coupon?: Coupon; discount: number; error?: string };
   updateNoticeBoard: (notice: Partial<NoticeBoard>) => Promise<{ success: boolean; error?: string }>;
-  
+
   // Legal Policies CMS
   legalPolicies: LegalPolicies;
-  updateLegalPolicy: (key: keyof LegalPolicies, data: Partial<PolicyPageContent>) => void;
+  updateLegalPolicy: (
+    key: keyof LegalPolicies,
+    data: Partial<PolicyPageContent>
+  ) => Promise<{ success: boolean; error?: string }>;
 
   // Student Reviews
   reviews: StudentReview[];
-  submitReview: (reviewData: Partial<StudentReview>) => Promise<{ success: boolean; review?: StudentReview; error?: string }>;
+  submitReview: (
+    reviewData: Partial<StudentReview>
+  ) => Promise<{ success: boolean; review?: StudentReview; error?: string }>;
   deleteReview: (id: string) => Promise<{ success: boolean; error?: string }>;
   refreshReviews: () => Promise<void>;
 }
 
-const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
-  bKashNumber: '01711-000000',
-  academyEmail: 'ershad@guitart.com',
-  academyPhone: '+880 1711-000000',
-  address: 'Banani, Dhaka-1213, Bangladesh',
-  faviconUrl: '/favicon.ico',
-  socialLinks: [],
-};
-
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
-const STORAGE_KEY = 'guitart_store_v1';
-const ADMIN_EMAIL = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'ershad@guitart.com').toLowerCase().trim();
+const LEGACY_STORAGE_KEY = 'guitart_store_v1';
+const SYNC_CHANNEL_NAME = 'guitart_academy_sync_v2';
+
+function sortLessons(list: Lesson[]): Lesson[] {
+  return [...list].sort((a, b) => (a.lessonNumber || 0) - (b.lessonNumber || 0));
+}
+
+function readRawStoredSession(): StoredSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as StoredSession;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredSession(): StoredSession | null {
+  const raw = readRawStoredSession();
+  if (!raw || !raw.currentUser) return null;
+  if (isSessionExpired(raw)) return null;
+  return raw;
+}
+
+function writeStoredSession(session: StoredSession) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!session.currentUser) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      const normalized: StoredSession =
+        typeof session.expiresAt === 'number' && Number.isFinite(session.expiresAt)
+          ? session
+          : {
+              ...session,
+              loginAt: session.loginAt ?? Date.now(),
+              expiresAt: (session.loginAt ?? Date.now()) + SESSION_TTL_MS,
+            };
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(normalized));
+    }
+  } catch (e) {
+    console.warn('Failed to persist session:', e);
+  }
+}
 
 export const StoreProvider: React.FC<{
   children: React.ReactNode;
   initialPlatformSettings?: PlatformSettings;
   initialCmsSections?: HomepageSection[];
-}> = ({ children, initialPlatformSettings, initialCmsSections }) => {
+  initialNoticeBoard?: NoticeBoard;
+}> = ({ children, initialPlatformSettings, initialCmsSections, initialNoticeBoard }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [activeRole, setActiveRole] = useState<'student' | 'admin' | 'guest'>('guest');
   const [isAuthLoading, setIsAuthLoading] = useState(true);
+  const [isDataLoading, setIsDataLoading] = useState(true);
 
-  const [users, setUsers] = useState<User[]>(MOCK_STUDENTS);
-  const [lessons, setLessons] = useState<Lesson[]>(MOCK_LESSONS);
-  const [lessonAccess, setLessonAccess] = useState<LessonAccess[]>(MOCK_LESSON_ACCESS);
-  const [lessonProgress, setLessonProgress] = useState<UserLessonProgress[]>(MOCK_LESSON_PROGRESS);
-  const [attendance, setAttendance] = useState<Attendance[]>(MOCK_ATTENDANCE);
-  const [products, setProducts] = useState<Product[]>(MOCK_PRODUCTS);
-  const [orders, setOrders] = useState<Order[]>(MOCK_ORDERS);
+  // All domain collections start empty and load strictly from MongoDB (zero demo data)
+  const [users, setUsers] = useState<User[]>([]);
+  const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [lessonAccess, setLessonAccess] = useState<LessonAccess[]>([]);
+  const [lessonProgress, setLessonProgress] = useState<UserLessonProgress[]>([]);
+  const [attendance, setAttendance] = useState<Attendance[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cmsSections, setCmsSections] = useState<HomepageSection[]>(
-    initialCmsSections && initialCmsSections.length > 0 ? initialCmsSections : MOCK_CMS_SECTIONS
+    initialCmsSections && initialCmsSections.length > 0 ? initialCmsSections : DEFAULT_CMS_SECTIONS
   );
-  // platformSettings is ALWAYS loaded fresh from MongoDB — never from localStorage
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(
     initialPlatformSettings || DEFAULT_PLATFORM_SETTINGS
   );
-  const [isPlatformLoading, setIsPlatformLoading] = useState(initialPlatformSettings ? false : true);
+  const [isPlatformLoading, setIsPlatformLoading] = useState(!initialPlatformSettings);
   const [deliveryFees, setDeliveryFees] = useState<DeliveryFees>(DEFAULT_DELIVERY_FEES);
-  const [coupons, setCoupons] = useState<Coupon[]>(MOCK_COUPONS);
-  const [noticeBoard, setNoticeBoard] = useState<NoticeBoard>(DEFAULT_NOTICE_BOARD);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [noticeBoard, setNoticeBoard] = useState<NoticeBoard>(
+    initialNoticeBoard
+      ? { ...DEFAULT_NOTICE_BOARD, ...initialNoticeBoard, isActive: initialNoticeBoard.isActive === true }
+      : DEFAULT_NOTICE_BOARD
+  );
   const [legalPolicies, setLegalPolicies] = useState<LegalPolicies>(DEFAULT_LEGAL_POLICIES);
-  const [reviews, setReviews] = useState<StudentReview[]>(MOCK_REVIEWS);
+  const [reviews, setReviews] = useState<StudentReview[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  const currentUserRef = useRef<User | null>(null);
+  currentUserRef.current = currentUser;
+
+  const usersRef = useRef<User[]>([]);
+  usersRef.current = users;
+
+  const isExplicitAuthInProgressRef = useRef(false);
+  const sessionExpiredOnBootRef = useRef(false);
+
   // Compute live Admin / Director Name from roster, settings, or current user
-  const adminUser = users.find((u) => u.role === 'admin') || (currentUser?.role === 'admin' ? currentUser : null);
-  const adminName = (platformSettings?.directorName || adminUser?.fullName || (currentUser?.role === 'admin' ? currentUser.fullName : '') || 'Ershad Zaman').trim();
+  const adminUser =
+    users.find((u) => u.role === 'admin') || (currentUser?.role === 'admin' ? currentUser : null);
+  const adminName = (
+    platformSettings?.directorName ||
+    adminUser?.fullName ||
+    (currentUser?.role === 'admin' ? currentUser.fullName : '') ||
+    'Ershad Zaman'
+  ).trim();
 
-  // Load local store state on mount with 10-day retention verification
-  useEffect(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        const isRemembered = localStorage.getItem('guitart_remember_me') === 'true';
-        const expiresAtStr = localStorage.getItem('guitart_session_expires_at');
-
-        if (isRemembered && expiresAtStr) {
-          const expiresAt = parseInt(expiresAtStr, 10);
-          if (Date.now() > expiresAt) {
-            // 10 days expired -> invalidate cached credentials & force sign-in
-            localStorage.removeItem('guitart_session_expires_at');
-            localStorage.removeItem('guitart_remember_me');
-            localStorage.removeItem('guitart_remembered_email');
-            saveState({ currentUser: null, activeRole: 'guest' });
-            setCurrentUser(null);
-            setActiveRole('guest');
-            logoutFromFirebase();
-            return;
-          }
-        }
-      }
-
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.users) setUsers(parsed.users);
-        if (parsed.lessons) setLessons(parsed.lessons);
-        if (parsed.lessonAccess) setLessonAccess(parsed.lessonAccess);
-        if (parsed.lessonProgress) setLessonProgress(parsed.lessonProgress);
-        if (parsed.attendance) setAttendance(parsed.attendance);
-        if (parsed.products) setProducts(parsed.products);
-        if (parsed.orders) setOrders(parsed.orders);
-        if (parsed.cmsSections) setCmsSections(parsed.cmsSections);
-        // platformSettings intentionally NOT read from localStorage — always fetched live from MongoDB
-        if (parsed.deliveryFees) setDeliveryFees(parsed.deliveryFees);
-        if (parsed.coupons) setCoupons(parsed.coupons);
-        if (parsed.noticeBoard) setNoticeBoard(parsed.noticeBoard);
-        if (parsed.legalPolicies) setLegalPolicies(parsed.legalPolicies);
-        if (parsed.reviews) setReviews(parsed.reviews);
-
-        if (parsed.currentUser) {
-          // Reconcile status with parsed.users if an admin approved this user
-          const matchingInUsers = (parsed.users || []).find((u: User) =>
-            u.id === parsed.currentUser.id ||
-            (u.email && parsed.currentUser.email && u.email.toLowerCase() === parsed.currentUser.email.toLowerCase())
-          );
-          const reconciledUser: User = matchingInUsers
-            ? { ...parsed.currentUser, ...matchingInUsers }
-            : parsed.currentUser;
-
-          setCurrentUser(reconciledUser);
-          setActiveRole(parsed.activeRole || (reconciledUser.role === 'admin' ? 'admin' : 'student'));
-          saveState({
-            currentUser: reconciledUser,
-            activeRole: parsed.activeRole || (reconciledUser.role === 'admin' ? 'admin' : 'student'),
-          });
-
-          // Restore cart specifically for this logged-in user
-          try {
-            const userCartStr = localStorage.getItem(`guitart_cart_${reconciledUser.id}`);
-            if (userCartStr) {
-              setCart(JSON.parse(userCartStr));
-            } else {
-              setCart([]);
-            }
-          } catch (e) {
-            setCart([]);
-          }
-        } else {
-          // Guest mode on mount/refresh: cart is always empty!
-          setCart([]);
-        }
-      } else {
-        setCart([]);
-      }
-    } catch (e) {
-      console.error('Failed to load local store state', e);
-      setCart([]);
-    }
+  // Toast helpers
+  const removeToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Sync billing settings from MongoDB on mount — platformSettings is ALWAYS loaded fresh here
-  useEffect(() => {
-    const loadBillingFromDb = async () => {
-      try {
-        const res = await fetch('/api/billing');
-        if (res.ok) {
-          const data = await res.json();
-          if (data.platformSettings) {
-            // Merge from DB — do NOT saveState (no localStorage for platformSettings)
-            setPlatformSettings((prev) => ({ ...prev, ...data.platformSettings }));
-          } else if (data.bKashNumber) {
-            setPlatformSettings((prev) => ({ ...prev, bKashNumber: data.bKashNumber }));
-          }
-          if (data.deliveryFees) {
-            setDeliveryFees(data.deliveryFees);
-            saveState({ deliveryFees: data.deliveryFees });
-          }
-          if (data.coupons && Array.isArray(data.coupons) && data.coupons.length > 0) {
-            setCoupons(data.coupons);
-            saveState({ coupons: data.coupons });
-          }
-          if (data.noticeBoard) {
-            setNoticeBoard(data.noticeBoard);
-            saveState({ noticeBoard: data.noticeBoard });
-          }
-        }
-      } catch (err) {
-        console.warn('Billing fetch failed (network/offline):', err);
-      } finally {
-        // Mark platform as loaded regardless of success/failure so UI can render
-        setIsPlatformLoading(false);
-      }
-    };
+  const addToast = useCallback(
+    (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+      const id = 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      setToasts((prev) => [...prev, { id, message, type }]);
+      setTimeout(() => {
+        removeToast(id);
+      }, 4000);
+    },
+    [removeToast]
+  );
 
-    const loadCmsFromDb = async () => {
-      try {
-        const res = await fetch('/api/cms', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.cmsSections && Array.isArray(data.cmsSections) && data.cmsSections.length > 0) {
-            setCmsSections(data.cmsSections);
-          }
-        }
-      } catch (err) {
-        console.warn('CMS fetch notice:', err);
-      }
-    };
-
-    const loadLessonAccessFromDb = async () => {
-      try {
-        const res = await fetch('/api/lesson-access', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.lessonAccess && Array.isArray(data.lessonAccess)) {
-            setLessonAccess((prev) => {
-              const map = new Map<string, LessonAccess>();
-              prev.forEach((la) => map.set(`${la.studentId}_${la.lessonId}`, la));
-              data.lessonAccess.forEach((la: LessonAccess) => map.set(`${la.studentId}_${la.lessonId}`, la));
-              const merged = Array.from(map.values());
-              saveState({ lessonAccess: merged });
-              return merged;
-            });
-          }
-        }
-      } catch (err) {
-        console.warn('Lesson access fetch notice:', err);
-      }
-    };
-
-    loadBillingFromDb();
-    loadCmsFromDb();
-    loadLessonAccessFromDb();
-  }, []);
-
-  // Sync users with MongoDB on mount
-  useEffect(() => {
-    const loadUsersFromDb = async () => {
-      try {
-        const res = await fetch('/api/users');
-        if (res.ok) {
-          const data = await res.json();
-          if (data.users && data.users.length > 0) {
-            setUsers((prevUsers) => {
-              const dbUsers: User[] = data.users;
-              const mergedMap = new Map<string, User>();
-              prevUsers.forEach((u) => mergedMap.set(u.email.toLowerCase(), u));
-              dbUsers.forEach((u) => mergedMap.set(u.email.toLowerCase(), u));
-              const merged = Array.from(mergedMap.values());
-
-              setCurrentUser((prevCurrent) => {
-                if (!prevCurrent) return null;
-                const fresh = merged.find(
-                  (u) =>
-                    u.id === prevCurrent.id ||
-                    (u.email && prevCurrent.email && u.email.toLowerCase() === prevCurrent.email.toLowerCase())
-                );
-                if (fresh) {
-                  const updated: User = { ...prevCurrent, ...fresh };
-                  saveState({ users: merged, currentUser: updated });
-                  return updated;
-                }
-                saveState({ users: merged });
-                return prevCurrent;
-              });
-
-              return merged;
-            });
-          }
-        }
-      } catch (err) {
-        console.warn('Initial users fetch notice (offline mode active):', err);
-      }
-    };
-    loadUsersFromDb();
-  }, []);
-
-  // Broadcast state changes across tabs in real-time
-  const broadcastSync = (data: { users?: User[]; currentUser?: User | null; lessonAccess?: LessonAccess[] }) => {
+  // Cross-tab BroadcastChannel sync
+  const broadcastSync = useCallback((payload: Record<string, unknown>) => {
     try {
       if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        const channel = new BroadcastChannel('guitart_academy_sync');
-        channel.postMessage({ type: 'SYNC_STATE', payload: data });
+        const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        channel.postMessage({ type: 'SYNC_STATE', payload });
         channel.close();
       }
-    } catch (e) {}
-  };
-
-  // Cross-tab and window sync listeners
-  useEffect(() => {
-    let channel: BroadcastChannel | null = null;
-    try {
-      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
-        channel = new BroadcastChannel('guitart_academy_sync');
-        channel.onmessage = (event) => {
-          const { type, payload } = event.data || {};
-          if (type === 'SYNC_STATE' && payload) {
-            if (payload.users && Array.isArray(payload.users)) {
-              setUsers(payload.users);
-              setCurrentUser((prev) => {
-                if (!prev) return null;
-                const match = payload.users.find(
-                  (u: User) =>
-                    u.id === prev.id ||
-                    (u.email && prev.email && u.email.toLowerCase() === prev.email.toLowerCase())
-                );
-                return match ? { ...prev, ...match } : prev;
-              });
-            }
-            if (payload.lessonAccess && Array.isArray(payload.lessonAccess)) {
-              setLessonAccess(payload.lessonAccess);
-            }
-          }
-        };
-      }
-    } catch (e) {}
-
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (parsed.users && Array.isArray(parsed.users)) {
-            setUsers(parsed.users);
-            setCurrentUser((prev) => {
-              if (!prev) return null;
-              const match = parsed.users.find(
-                (u: User) =>
-                  u.id === prev.id ||
-                  (u.email && prev.email && u.email.toLowerCase() === prev.email.toLowerCase())
-              );
-              return match ? { ...prev, ...match } : prev;
-            });
-          }
-          if (parsed.lessonAccess && Array.isArray(parsed.lessonAccess)) {
-            setLessonAccess(parsed.lessonAccess);
-          }
-        } catch (err) {}
-      }
-    };
-
-    const handleFocus = () => {
-      refreshCurrentUser();
-      refreshUsers();
-      // Fetch fresh lesson access from backend on tab focus
-      fetch('/api/lesson-access', { cache: 'no-store' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data && data.lessonAccess && Array.isArray(data.lessonAccess)) {
-            setLessonAccess((prev) => {
-              const map = new Map<string, LessonAccess>();
-              prev.forEach((la) => map.set(`${la.studentId}_${la.lessonId}`, la));
-              data.lessonAccess.forEach((la: LessonAccess) => map.set(`${la.studentId}_${la.lessonId}`, la));
-              return Array.from(map.values());
-            });
-          }
-        })
-        .catch(() => {});
-    };
-
-    window.addEventListener('storage', handleStorage);
-    window.addEventListener('focus', handleFocus);
-
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('focus', handleFocus);
-      if (channel) channel.close();
-    };
+    } catch {
+      // ignore unsupported browser environments
+    }
   }, []);
 
-  // Sync state to local storage and broadcast to other open tabs
-  const saveState = (updatedState: Partial<any>) => {
-    try {
-      const currentStored = localStorage.getItem(STORAGE_KEY);
-      const prevObj = currentStored ? JSON.parse(currentStored) : {};
-      const newObj = { ...prevObj, ...updatedState };
-      // Ensure cart is never saved to global shared storage object
-      delete newObj.cart;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newObj));
-      if (updatedState.users || updatedState.currentUser) {
-        broadcastSync({ users: updatedState.users, currentUser: updatedState.currentUser });
-      }
-    } catch (e) {
-      console.error('Failed to save store state', e);
-    }
-  };
-
-  // User-specific Cart Handlers (Guests have in-memory cart that resets on refresh)
-  const loadUserCart = (userId?: string) => {
+  // Cart helpers (user-specific in localStorage; guest cart is memory-only)
+  const loadUserCart = useCallback((userId?: string) => {
     if (!userId || typeof window === 'undefined') {
       setCart([]);
       return;
     }
     try {
       const savedCart = localStorage.getItem(`guitart_cart_${userId}`);
-      if (savedCart) {
-        setCart(JSON.parse(savedCart));
-      } else {
-        setCart([]);
-      }
-    } catch (e) {
+      setCart(savedCart ? JSON.parse(savedCart) : []);
+    } catch {
       setCart([]);
     }
-  };
+  }, []);
 
-  const saveUserCart = (updatedCart: CartItem[], userId?: string) => {
-    if (!userId || typeof window === 'undefined') {
-      // Guest cart is memory-only; on refresh it resets to []
-      return;
-    }
+  const saveUserCart = useCallback((updatedCart: CartItem[], userId?: string) => {
+    if (!userId || typeof window === 'undefined') return;
     try {
       localStorage.setItem(`guitart_cart_${userId}`, JSON.stringify(updatedCart));
     } catch (e) {
-      console.warn('Failed to save user cart to localStorage', e);
+      console.warn('Failed to save user cart:', e);
     }
-  };
+  }, []);
 
-  const addToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
-    const id = 't-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4);
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      removeToast(id);
-    }, 4000);
-  };
+  // --- MongoDB Fetchers (always cache: 'no-store') ---
 
-  const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  // Sync Firebase User with MongoDB backend
-  const syncUserWithBackend = async (
-    fbUser: FirebaseUser,
-    additionalData?: {
-      mobile?: string;
-      dateOfBirth?: string;
-      level?: StudentLevel;
-      fullName?: string;
-      password?: string;
-      isNewRegistration?: boolean;
-      mode?: 'login' | 'signup';
+  const refreshLessons = useCallback(async (): Promise<Lesson[]> => {
+    try {
+      const res = await fetch('/api/lessons', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.lessons)) {
+          const sorted = sortLessons(data.lessons);
+          setLessons(sorted);
+          return sorted;
+        }
+      }
+    } catch (err) {
+      console.warn('Lessons fetch error:', err);
     }
-  ): Promise<User | null> => {
-    const normalizedEmail = (fbUser.email || '').toLowerCase().trim();
-    const isAdmin = normalizedEmail === ADMIN_EMAIL;
-    const existing = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    return [];
+  }, []);
 
-    const payload: any = {
-      firebaseUid: fbUser.uid,
-      email: fbUser.email || '',
-      password: additionalData?.password,
-      fullName: additionalData?.fullName || fbUser.displayName || existing?.fullName || (fbUser.email ? fbUser.email.split('@')[0] : 'Guitart Member'),
-      mobile: additionalData?.mobile || existing?.mobile,
-      dateOfBirth: additionalData?.dateOfBirth || existing?.dateOfBirth,
-      avatarUrl: fbUser.photoURL || existing?.avatarUrl || undefined,
-      mode: additionalData?.mode || 'signup',
-    };
-    if (additionalData?.isNewRegistration && additionalData?.level) {
-      payload.level = additionalData.level;
+  const refreshLessonAccess = useCallback(async (): Promise<LessonAccess[]> => {
+    try {
+      const res = await fetch('/api/lesson-access', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.lessonAccess)) {
+          setLessonAccess(data.lessonAccess);
+          return data.lessonAccess;
+        }
+      }
+    } catch (err) {
+      console.warn('Lesson access fetch error:', err);
     }
+    return [];
+  }, []);
+
+  const refreshLessonProgress = useCallback(async (): Promise<UserLessonProgress[]> => {
+    try {
+      const res = await fetch('/api/lesson-progress', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.lessonProgress)) {
+          setLessonProgress(data.lessonProgress);
+          return data.lessonProgress;
+        }
+      }
+    } catch (err) {
+      console.warn('Lesson progress fetch error:', err);
+    }
+    return [];
+  }, []);
+
+  const refreshUsers = useCallback(async (): Promise<User[]> => {
+    try {
+      const res = await fetch('/api/users', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.users)) {
+          const dbUsers: User[] = data.users;
+          setUsers(dbUsers);
+
+          const activeCurrent = currentUserRef.current;
+          if (activeCurrent) {
+            const fresh = dbUsers.find(
+              (u) =>
+                u.id === activeCurrent.id ||
+                (u.firebaseUid && activeCurrent.firebaseUid && u.firebaseUid === activeCurrent.firebaseUid) ||
+                (u.email && activeCurrent.email && u.email.toLowerCase() === activeCurrent.email.toLowerCase())
+            );
+            if (fresh) {
+              const stored = readStoredSession();
+              if (stored) {
+                setCurrentUser(fresh);
+                setActiveRole(fresh.role === 'admin' ? 'admin' : 'student');
+                writeStoredSession(updateSessionUserPreservingExpiry(stored, fresh));
+              }
+            }
+          }
+          return dbUsers;
+        }
+      }
+    } catch (err) {
+      console.warn('Users fetch error:', err);
+    }
+    return usersRef.current;
+  }, []);
+
+  const refreshProducts = useCallback(async (): Promise<Product[]> => {
+    try {
+      const res = await fetch('/api/products?activeOnly=false', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.products)) {
+          setProducts(data.products);
+          return data.products;
+        }
+      }
+    } catch (err) {
+      console.warn('Products fetch error:', err);
+    }
+    return [];
+  }, []);
+
+  const refreshOrders = useCallback(async (): Promise<Order[]> => {
+    try {
+      const res = await fetch('/api/orders', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.orders)) {
+          setOrders(data.orders);
+          return data.orders;
+        }
+      }
+    } catch (err) {
+      console.warn('Orders fetch error:', err);
+    }
+    return [];
+  }, []);
+
+  const refreshAttendance = useCallback(async (): Promise<Attendance[]> => {
+    try {
+      const res = await fetch('/api/attendance', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.attendance)) {
+          setAttendance(data.attendance);
+          return data.attendance;
+        }
+      }
+    } catch (err) {
+      console.warn('Attendance fetch error:', err);
+    }
+    return [];
+  }, []);
+
+  const refreshReviews = useCallback(async () => {
+    try {
+      const res = await fetch('/api/reviews', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.reviews)) {
+          setReviews(data.reviews);
+        }
+      }
+    } catch (err) {
+      console.warn('Reviews fetch error:', err);
+    }
+  }, []);
+
+  const refreshBilling = useCallback(async () => {
+    try {
+      const res = await fetch('/api/billing', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.platformSettings) {
+          setPlatformSettings((prev) => ({ ...prev, ...data.platformSettings }));
+        } else if (data.bKashNumber) {
+          setPlatformSettings((prev) => ({ ...prev, bKashNumber: data.bKashNumber }));
+        }
+        if (data.deliveryFees) {
+          setDeliveryFees(data.deliveryFees);
+        }
+        if (Array.isArray(data.coupons)) {
+          setCoupons(data.coupons);
+        }
+        if (data.noticeBoard) {
+          setNoticeBoard({
+            ...DEFAULT_NOTICE_BOARD,
+            ...data.noticeBoard,
+            isActive: data.noticeBoard.isActive === true,
+          });
+        }
+        if (data.legalPolicies) {
+          setLegalPolicies(data.legalPolicies);
+        }
+      }
+    } catch (err) {
+      console.warn('Billing fetch error:', err);
+    } finally {
+      setIsPlatformLoading(false);
+    }
+  }, []);
+
+  const refreshCms = useCallback(async (): Promise<HomepageSection[]> => {
+    try {
+      const res = await fetch('/api/cms', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.cmsSections) && data.cmsSections.length > 0) {
+          const sorted = [...data.cmsSections].sort(
+            (a: HomepageSection, b: HomepageSection) => a.order - b.order
+          );
+          setCmsSections(sorted);
+          return sorted;
+        }
+      }
+    } catch (err) {
+      console.warn('CMS fetch error:', err);
+    }
+    return [];
+  }, []);
+
+  const refreshCurrentUser = useCallback(async (): Promise<User | null> => {
+    const active = currentUserRef.current;
+    if (!active) return null;
 
     try {
+      const lookupKey = encodeURIComponent(active.email || active.firebaseUid || active.id);
+      const res = await fetch(`/api/users/${lookupKey}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.user) {
+          const fresh = data.user as User;
+          const stored = readStoredSession();
+          if (!stored) {
+            setCurrentUser(null);
+            setActiveRole('guest');
+            writeStoredSession({ currentUser: null, activeRole: 'guest' });
+            return null;
+          }
+          setCurrentUser(fresh);
+          setActiveRole(fresh.role === 'admin' ? 'admin' : 'student');
+          writeStoredSession(updateSessionUserPreservingExpiry(stored, fresh));
+          setUsers((prev) => {
+            const exists = prev.some(
+              (u) => u.id === fresh.id || u.email.toLowerCase() === fresh.email.toLowerCase()
+            );
+            return exists
+              ? prev.map((u) =>
+                  u.id === fresh.id || u.email.toLowerCase() === fresh.email.toLowerCase() ? fresh : u
+                )
+              : [fresh, ...prev];
+          });
+          return fresh;
+        }
+      } else if (res.status === 404) {
+        // Account removed in MongoDB -> end session
+        setCurrentUser(null);
+        setActiveRole('guest');
+        writeStoredSession({ currentUser: null, activeRole: 'guest' });
+        return null;
+      }
+    } catch (err) {
+      console.warn('refreshCurrentUser error:', err);
+    }
+    return active;
+  }, []);
+
+  const refreshAllData = useCallback(async () => {
+    await Promise.allSettled([
+      refreshLessons(),
+      refreshLessonAccess(),
+      refreshLessonProgress(),
+      refreshUsers(),
+      refreshProducts(),
+      refreshOrders(),
+      refreshAttendance(),
+      refreshReviews(),
+      refreshBilling(),
+      refreshCms(),
+    ]);
+  }, [
+    refreshLessons,
+    refreshLessonAccess,
+    refreshLessonProgress,
+    refreshUsers,
+    refreshProducts,
+    refreshOrders,
+    refreshAttendance,
+    refreshReviews,
+    refreshBilling,
+    refreshCms,
+  ]);
+
+  // Expire active session immediately when 24-hour TTL has elapsed
+  const expireSessionNow = useCallback(
+    async (notify: boolean = true) => {
+      sessionExpiredOnBootRef.current = true;
+      setCart([]);
+      setCurrentUser(null);
+      setActiveRole('guest');
+      writeStoredSession({ currentUser: null, activeRole: 'guest' });
+      broadcastSync({ forceLogout: true });
+
+      if (isFirebaseConfigured() && auth) {
+        try {
+          await logoutFromFirebase();
+        } catch {
+          // ignore
+        }
+      }
+
+      if (notify) {
+        addToast('Your 24-hour session has expired. Please log in again.', 'info');
+      }
+    },
+    [addToast, broadcastSync]
+  );
+
+  // Initial mount: purge legacy keys, enforce 24-hour session TTL, restore active session, hydrate all MongoDB collections
+  useEffect(() => {
+    let active = true;
+
+    if (typeof window !== 'undefined') {
+      // Remove legacy localStorage keys (demo data cache & old 10-day remember-me flags)
+      try {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        localStorage.removeItem('guitart_remember_me');
+        localStorage.removeItem('guitart_remembered_email');
+        localStorage.removeItem('guitart_session_expires_at');
+      } catch {
+        // ignore
+      }
+
+      const rawStored = readRawStoredSession();
+      if (rawStored?.currentUser) {
+        if (typeof rawStored.expiresAt !== 'number' || !Number.isFinite(rawStored.expiresAt)) {
+          // One-time upgrade for sessions saved before 24h TTL was stamped
+          const upgraded = createTimedSession(
+            rawStored.currentUser,
+            rawStored.authSource || 'firebase'
+          );
+          writeStoredSession(upgraded);
+          setCurrentUser(upgraded.currentUser);
+          setActiveRole(upgraded.activeRole);
+          loadUserCart(rawStored.currentUser.id);
+        } else if (isSessionExpired(rawStored)) {
+          sessionExpiredOnBootRef.current = true;
+          writeStoredSession({ currentUser: null, activeRole: 'guest' });
+          setCurrentUser(null);
+          setActiveRole('guest');
+          setCart([]);
+          if (isFirebaseConfigured() && auth) {
+            logoutFromFirebase().catch(() => {});
+          }
+          addToast('Your 24-hour session has expired. Please log in again.', 'info');
+        } else {
+          setCurrentUser(rawStored.currentUser);
+          setActiveRole(rawStored.activeRole || (rawStored.currentUser.role === 'admin' ? 'admin' : 'student'));
+          loadUserCart(rawStored.currentUser.id);
+        }
+      } else {
+        setCart([]);
+      }
+    }
+
+    refreshAllData().finally(() => {
+      if (active) setIsDataLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [addToast, loadUserCart, refreshAllData]);
+
+  // Sync Firebase User with MongoDB backend (returning user + whether a new enrollment was created)
+  const syncUserWithBackendDetailed = useCallback(
+    async (
+      fbUser: FirebaseUser,
+      additionalData?: {
+        mobile?: string;
+        dateOfBirth?: string;
+        level?: StudentLevel;
+        fullName?: string;
+        password?: string;
+        isNewRegistration?: boolean;
+        mode?: 'login' | 'signup';
+        provider?: 'google' | 'apple' | 'email';
+        allowCreate?: boolean;
+      }
+    ): Promise<{ user: User | null; isNewUser: boolean; googleDisabled?: boolean; error?: string }> => {
+      const payload: any = {
+        firebaseUid: fbUser.uid,
+        email: fbUser.email || '',
+        password: additionalData?.password,
+        fullName:
+          additionalData?.fullName ||
+          fbUser.displayName ||
+          (fbUser.email ? fbUser.email.split('@')[0] : 'Guitart Member'),
+        mobile: additionalData?.mobile,
+        dateOfBirth: additionalData?.dateOfBirth,
+        avatarUrl: fbUser.photoURL || '',
+        mode: additionalData?.mode || 'signup',
+        provider: additionalData?.provider || 'email',
+        allowCreate: Boolean(additionalData?.allowCreate),
+      };
+      if (additionalData?.isNewRegistration && additionalData?.level) {
+        payload.level = additionalData.level;
+      }
+
       const res = await fetch('/api/auth/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          return data.user as User;
-        }
-      } else if (res.status === 404 && additionalData?.mode === 'login') {
-        // User not registered in system
-        return null;
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.user) {
+        return { user: data.user as User, isNewUser: Boolean(data.isNewUser) };
       }
-    } catch (err) {
-      console.warn('Backend sync failed, checking local state:', err);
-    }
+      return {
+        user: null,
+        isNewUser: false,
+        googleDisabled: Boolean(data.googleDisabled),
+        error: typeof data.error === 'string' ? data.error : undefined,
+      };
+    },
+    []
+  );
 
-    // Local fallback check
-    if (additionalData?.mode === 'login') {
-      if (!existing && !isAdmin) {
-        return null;
+  const syncUserWithBackend = useCallback(
+    async (
+      fbUser: FirebaseUser,
+      additionalData?: {
+        mobile?: string;
+        dateOfBirth?: string;
+        level?: StudentLevel;
+        fullName?: string;
+        password?: string;
+        isNewRegistration?: boolean;
+        mode?: 'login' | 'signup';
+        provider?: 'google' | 'apple' | 'email';
+        allowCreate?: boolean;
       }
-    }
+    ): Promise<User | null> => {
+      const result = await syncUserWithBackendDetailed(fbUser, additionalData);
+      return result.user;
+    },
+    [syncUserWithBackendDetailed]
+  );
 
-    return {
-      id: fbUser.uid,
-      firebaseUid: fbUser.uid,
-      email: fbUser.email || '',
-      fullName: payload.fullName,
-      role: isAdmin ? 'admin' : (existing?.role || 'student'),
-      mobile: payload.mobile || existing?.mobile || '',
-      dateOfBirth: payload.dateOfBirth || existing?.dateOfBirth || '',
-      level: existing?.level || additionalData?.level || 'Beginner',
-      registrationDate: existing?.registrationDate || new Date().toISOString().split('T')[0],
-      status: isAdmin ? 'Active' : (existing?.status || 'Pending'),
-      avatarUrl: payload.avatarUrl || existing?.avatarUrl,
-    };
-  };
-
-  // Firebase Auth State Listener
+  // Firebase Auth State Listener (enforcing 24-hour session TTL and preserving backend-authenticated sessions)
   useEffect(() => {
     if (auth && isFirebaseConfigured()) {
       const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
         setIsAuthLoading(true);
         if (fbUser && fbUser.email) {
-          try {
-            const syncedUser = await syncUserWithBackend(fbUser, { mode: 'login' });
-            if (syncedUser) {
-              // Reconcile status and level with local users state if student was modified by admin
-              const localMatch = users.find((u) => u.email.toLowerCase() === fbUser.email!.toLowerCase());
-              const resolvedLevel = localMatch?.level || syncedUser.level || 'Beginner';
-              const resolvedStatus = (localMatch?.status === 'Active' || syncedUser.status === 'Active') ? 'Active' : (localMatch?.status || syncedUser.status);
-              const finalUser: User = { ...syncedUser, status: resolvedStatus, level: resolvedLevel };
+          // If an explicit login/signup handler is currently running, let it write the fresh 24h session
+          if (isExplicitAuthInProgressRef.current) {
+            setIsAuthLoading(false);
+            return;
+          }
 
-              setCurrentUser(finalUser);
-              setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-              saveState({ currentUser: finalUser, activeRole: finalUser.role });
+          const rawStored = readRawStoredSession();
+          const expiryCheck = resolveFirebaseSessionExpiry(
+            rawStored,
+            fbUser.metadata?.lastSignInTime
+          );
+
+          if (sessionExpiredOnBootRef.current || expiryCheck.expired) {
+            await expireSessionNow(!sessionExpiredOnBootRef.current);
+            setIsAuthLoading(false);
+            return;
+          }
+
+          try {
+            const isGoogleSession = Boolean(
+              fbUser.providerData?.some((p) => p?.providerId === 'google.com')
+            );
+            const syncRes = await syncUserWithBackendDetailed(fbUser, {
+              mode: 'login',
+              provider: isGoogleSession ? 'google' : 'email',
+            });
+            if (syncRes.user) {
+              const syncedUser = syncRes.user;
+              setCurrentUser(syncedUser);
+              setActiveRole(syncedUser.role === 'admin' ? 'admin' : 'student');
+              writeStoredSession({
+                currentUser: syncedUser,
+                activeRole: syncedUser.role === 'admin' ? 'admin' : 'student',
+                authSource: 'firebase',
+                loginAt: expiryCheck.loginAt,
+                expiresAt: expiryCheck.expiresAt,
+              });
+              loadUserCart(syncedUser.id);
+              refreshUsers();
             } else {
-              // Unregistered user signed in via popup outside enrollment flow -> clear
               setCurrentUser(null);
               setActiveRole('guest');
-              saveState({ currentUser: null, activeRole: 'guest' });
+              writeStoredSession({ currentUser: null, activeRole: 'guest' });
               await logoutFromFirebase();
+              if (syncRes.googleDisabled && syncRes.error) {
+                addToast(syncRes.error, 'error');
+              }
             }
           } catch (e) {
             console.error('Error hydrating Firebase user session:', e);
           }
         } else {
-          setCurrentUser(null);
-          setActiveRole('guest');
-          saveState({ currentUser: null, activeRole: 'guest' });
+          // Only clear if the stored session was Firebase-backed; keep valid (<24h) backend sessions alive
+          const stored = readStoredSession();
+          if (stored?.currentUser && stored.authSource === 'backend') {
+            currentUserRef.current = stored.currentUser;
+            await refreshCurrentUser();
+          } else {
+            setCurrentUser(null);
+            setActiveRole('guest');
+            writeStoredSession({ currentUser: null, activeRole: 'guest' });
+          }
         }
         setIsAuthLoading(false);
       });
 
       return () => unsubscribe();
     } else {
-      setIsAuthLoading(false);
-    }
-  }, []);
-
-  // --- Real Auth Handlers ---
-
-  const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
-
-  const saveRememberState = (userEmail?: string, remember: boolean = true) => {
-    if (typeof window !== 'undefined') {
-      if (remember) {
-        const expiresAt = Date.now() + TEN_DAYS_MS;
-        localStorage.setItem('guitart_remember_me', 'true');
-        localStorage.setItem('guitart_session_expires_at', expiresAt.toString());
-        if (userEmail) {
-          localStorage.setItem('guitart_remembered_email', userEmail);
-        }
+      const stored = readStoredSession();
+      if (stored?.currentUser) {
+        currentUserRef.current = stored.currentUser;
+        refreshCurrentUser().finally(() => setIsAuthLoading(false));
       } else {
-        localStorage.removeItem('guitart_remember_me');
-        localStorage.removeItem('guitart_session_expires_at');
-        localStorage.removeItem('guitart_remembered_email');
+        setIsAuthLoading(false);
       }
     }
-  };
+  }, [addToast, expireSessionNow, loadUserCart, refreshCurrentUser, refreshUsers, syncUserWithBackendDetailed]);
+
+  // Live 24-hour session expiration timer + tab visibility check
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const checkSessionValidity = () => {
+      const rawStored = readRawStoredSession();
+      if (!rawStored || isSessionExpired(rawStored)) {
+        expireSessionNow(true);
+        return false;
+      }
+      return true;
+    };
+
+    const rawStored = readRawStoredSession();
+    const remainingMs = getRemainingSessionMs(rawStored);
+    if (remainingMs <= 0) {
+      expireSessionNow(true);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      checkSessionValidity();
+    }, remainingMs + 50);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkSessionValidity();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [currentUser, expireSessionNow]);
+
+  // Cross-tab BroadcastChannel & window focus live MongoDB sync
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        channel.onmessage = (event) => {
+          const { type, payload } = event.data || {};
+          if (type !== 'SYNC_STATE' || !payload) return;
+
+          if (payload.forceLogout) {
+            setCart([]);
+            setCurrentUser(null);
+            setActiveRole('guest');
+            writeStoredSession({ currentUser: null, activeRole: 'guest' });
+            return;
+          }
+          if (Array.isArray(payload.lessons)) setLessons(sortLessons(payload.lessons));
+          if (Array.isArray(payload.lessonAccess)) setLessonAccess(payload.lessonAccess);
+          if (Array.isArray(payload.lessonProgress)) setLessonProgress(payload.lessonProgress);
+          if (Array.isArray(payload.products)) setProducts(payload.products);
+          if (Array.isArray(payload.orders)) setOrders(payload.orders);
+          if (Array.isArray(payload.attendance)) setAttendance(payload.attendance);
+          if (Array.isArray(payload.reviews)) setReviews(payload.reviews);
+          if (Array.isArray(payload.cmsSections)) setCmsSections(payload.cmsSections);
+          if (payload.platformSettings) setPlatformSettings(payload.platformSettings);
+          if (payload.deliveryFees) setDeliveryFees(payload.deliveryFees);
+          if (Array.isArray(payload.coupons)) setCoupons(payload.coupons);
+          if (payload.noticeBoard) {
+            setNoticeBoard({
+              ...DEFAULT_NOTICE_BOARD,
+              ...payload.noticeBoard,
+              isActive: payload.noticeBoard.isActive === true,
+            });
+          }
+          if (payload.legalPolicies) setLegalPolicies(payload.legalPolicies);
+          if (Array.isArray(payload.users)) {
+            setUsers(payload.users);
+            const active = currentUserRef.current;
+            if (active) {
+              const match = payload.users.find(
+                (u: User) =>
+                  u.id === active.id ||
+                  (u.email && active.email && u.email.toLowerCase() === active.email.toLowerCase())
+              );
+              if (match) {
+                setCurrentUser(match);
+                setActiveRole(match.role === 'admin' ? 'admin' : 'student');
+              }
+            }
+          }
+        };
+      }
+    } catch {
+      // ignore
+    }
+
+    const handleFocus = () => {
+      const rawStored = readRawStoredSession();
+      if (currentUserRef.current && (!rawStored || isSessionExpired(rawStored))) {
+        expireSessionNow(true);
+        return;
+      }
+      refreshCurrentUser();
+      refreshAllData();
+    };
+
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      if (channel) channel.close();
+    };
+  }, [expireSessionNow, refreshAllData, refreshCurrentUser]);
+
+  // --- Auth Handlers ---
 
   const login = async (
     email: string,
-    password: string,
-    rememberMe: boolean = true
-  ): Promise<{ success: boolean; role?: UserRole; status?: UserStatus; error?: string }> => {
+    password: string
+  ): Promise<{ success: boolean; user?: User; role?: UserRole; status?: UserStatus; error?: string }> => {
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedPassword = password.trim();
 
@@ -714,38 +1045,8 @@ export const StoreProvider: React.FC<{
       return { success: false, error: 'Please enter both email and password.' };
     }
 
-    // 1. Try Live Firebase Auth if available
-    if (isFirebaseConfigured() && auth) {
-      try {
-        const fbUser = await loginWithFirebase(trimmedEmail, trimmedPassword, rememberMe);
-        const syncedUser = await syncUserWithBackend(fbUser, { password: trimmedPassword, mode: 'login' });
-        if (syncedUser) {
-          const localMatch = users.find((u) => u.email.toLowerCase() === trimmedEmail);
-          const resolvedLevel = localMatch?.level || syncedUser.level || 'Beginner';
-          const resolvedStatus = (localMatch?.status === 'Active' || syncedUser.status === 'Active') ? 'Active' : (localMatch?.status || syncedUser.status);
-          const finalUser: User = { ...syncedUser, status: resolvedStatus, level: resolvedLevel };
-
-          setCurrentUser(finalUser);
-          setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-          loadUserCart(finalUser.id);
-
-          const updatedUsers = users.map((u) => (u.email.toLowerCase() === trimmedEmail ? { ...u, ...finalUser } : u));
-          if (!updatedUsers.some((u) => u.email.toLowerCase() === trimmedEmail)) {
-            updatedUsers.push(finalUser);
-          }
-          setUsers(updatedUsers);
-
-          saveState({ currentUser: finalUser, activeRole: finalUser.role, users: updatedUsers });
-          saveRememberState(finalUser.email, rememberMe);
-          addToast(`Welcome back, ${finalUser.fullName}!`, 'success');
-          return { success: true, role: finalUser.role, status: finalUser.status };
-        }
-      } catch (err: any) {
-        console.warn('Firebase login attempt notice, checking backend credentials:', err?.code || err);
-      }
-    }
-
-    // 2. Check Database / Backend Login via /api/auth/login
+    // 1. Verify directly against MongoDB via /api/auth/login FIRST so reset passwords are always authoritative
+    let backendNotFound = false;
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -753,57 +1054,65 @@ export const StoreProvider: React.FC<{
         body: JSON.stringify({ email: trimmedEmail, password: trimmedPassword }),
       });
       const data = await res.json();
-      if (data.success && data.user) {
-        const backendUser = data.user;
-        const localMatch = users.find((u) => u.email.toLowerCase() === trimmedEmail);
-        const resolvedLevel = localMatch?.level || backendUser.level || 'Beginner';
-        const resolvedStatus = (localMatch?.status === 'Active' || backendUser.status === 'Active') ? 'Active' : (localMatch?.status || backendUser.status);
-        const finalUser: User = { ...backendUser, status: resolvedStatus, level: resolvedLevel };
-
-        setCurrentUser(finalUser);
-        setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-        loadUserCart(finalUser.id);
-
-        const updatedUsers = users.map((u) => (u.email.toLowerCase() === trimmedEmail ? { ...u, ...finalUser } : u));
-        if (!updatedUsers.some((u) => u.email.toLowerCase() === trimmedEmail)) {
-          updatedUsers.push(finalUser);
+      if (res.ok && data.success && data.user) {
+        const backendUser = data.user as User;
+        // Clear any lingering Firebase session so backend password auth stays cleanly authoritative
+        if (isFirebaseConfigured() && auth && auth.currentUser) {
+          isExplicitAuthInProgressRef.current = true;
+          try {
+            await logoutFromFirebase();
+          } catch {
+            // ignore
+          } finally {
+            isExplicitAuthInProgressRef.current = false;
+          }
         }
-        setUsers(updatedUsers);
-
-        saveState({ currentUser: finalUser, activeRole: finalUser.role, users: updatedUsers });
-        saveRememberState(backendUser.email, rememberMe);
-        addToast(`Welcome back, ${finalUser.fullName}!`, 'success');
-        return { success: true, role: finalUser.role, status: finalUser.status };
+        sessionExpiredOnBootRef.current = false;
+        const freshSession = createTimedSession(backendUser, 'backend');
+        writeStoredSession(freshSession);
+        setCurrentUser(backendUser);
+        setActiveRole(freshSession.activeRole);
+        loadUserCart(backendUser.id);
+        await refreshAllData();
+        addToast(`Welcome back, ${backendUser.fullName}!`, 'success');
+        return { success: true, user: backendUser, role: backendUser.role, status: backendUser.status };
       }
-    } catch (apiErr) {
-      console.warn('Backend login API error, checking local state:', apiErr);
+      if (res.status !== 404) {
+        return {
+          success: false,
+          error: data.error || 'Invalid email or password. Please verify and try again.',
+        };
+      }
+      backendNotFound = true;
+    } catch (apiErr: any) {
+      return {
+        success: false,
+        error: apiErr?.message || 'Unable to connect to authentication server.',
+      };
     }
 
-    // 3. Local / In-Memory Fallback
-    const adminEmail = (process.env.NEXT_PUBLIC_ADMIN_EMAIL || MOCK_ADMIN.email).toLowerCase();
-    const adminPass = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || process.env.ADMIN_DEFAULT_PASSWORD || MOCK_ADMIN.password;
-    if (trimmedEmail === adminEmail) {
-      if (trimmedPassword === adminPass) {
-        setCurrentUser(MOCK_ADMIN);
-        setActiveRole('admin');
-        loadUserCart(MOCK_ADMIN.id);
-        saveState({ currentUser: MOCK_ADMIN, activeRole: 'admin' });
-        saveRememberState(MOCK_ADMIN.email, rememberMe);
-        addToast('Logged in as Admin', 'success');
-        return { success: true, role: 'admin', status: 'Active' };
+    // 2. Only fall back to Firebase Auth if the email was not yet present in MongoDB
+    if (backendNotFound && isFirebaseConfigured() && auth) {
+      isExplicitAuthInProgressRef.current = true;
+      sessionExpiredOnBootRef.current = false;
+      try {
+        const fbUser = await loginWithFirebase(trimmedEmail, trimmedPassword, true);
+        const syncedUser = await syncUserWithBackend(fbUser, { password: trimmedPassword, mode: 'login' });
+        if (syncedUser) {
+          const freshSession = createTimedSession(syncedUser, 'firebase');
+          writeStoredSession(freshSession);
+          setCurrentUser(syncedUser);
+          setActiveRole(freshSession.activeRole);
+          loadUserCart(syncedUser.id);
+          await refreshAllData();
+          addToast(`Welcome back, ${syncedUser.fullName}!`, 'success');
+          return { success: true, user: syncedUser, role: syncedUser.role, status: syncedUser.status };
+        }
+      } catch (err: any) {
+        console.warn('Firebase fallback login notice:', err?.code || err);
+      } finally {
+        isExplicitAuthInProgressRef.current = false;
       }
-      return { success: false, error: 'Incorrect admin password.' };
-    }
-
-    const found = users.find((u) => u.email.toLowerCase() === trimmedEmail);
-    if (found && (trimmedPassword === found.password || trimmedPassword === 'password123')) {
-      setCurrentUser(found);
-      setActiveRole('student');
-      loadUserCart(found.id);
-      saveState({ currentUser: found, activeRole: 'student' });
-      saveRememberState(found.email, rememberMe);
-      addToast(`Welcome back, ${found.fullName}!`, 'success');
-      return { success: true, role: 'student', status: found.status };
     }
 
     return {
@@ -812,259 +1121,207 @@ export const StoreProvider: React.FC<{
     };
   };
 
-  const loginWithGoogle = async (rememberMe: boolean = true): Promise<{ success: boolean; role?: UserRole; status?: UserStatus; notFound?: boolean; error?: string }> => {
-    if (isFirebaseConfigured() && auth) {
-      try {
-        const fbUser = await loginWithFirebaseGoogle();
-        const syncedUser = await syncUserWithBackend(fbUser, { mode: 'login' });
-
-        if (!syncedUser) {
-          await logoutFromFirebase();
-          setCurrentUser(null);
-          setActiveRole('guest');
-          return {
-            success: false,
-            notFound: true,
-            error: 'No account found with this Google ID. Please complete enrollment first.',
-          };
-        }
-
-        const localMatch = users.find((u) => u.email.toLowerCase() === (fbUser.email || '').toLowerCase());
-        const resolvedLevel = localMatch?.level || syncedUser.level || 'Beginner';
-        const resolvedStatus = (localMatch?.status === 'Active' || syncedUser.status === 'Active') ? 'Active' : (localMatch?.status || syncedUser.status);
-        const finalUser: User = { ...syncedUser, status: resolvedStatus, level: resolvedLevel };
-
-        setCurrentUser(finalUser);
-        setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-        loadUserCart(finalUser.id);
-        saveState({ currentUser: finalUser, activeRole: finalUser.role });
-        saveRememberState(finalUser.email, rememberMe);
-        addToast(`Welcome back, ${finalUser.fullName}!`, 'success');
-        return { success: true, role: finalUser.role, status: finalUser.status };
-      } catch (err: any) {
-        if (err.code === 'auth/popup-closed-by-user') {
-          return { success: false, error: 'Google sign-in window closed.' };
-        }
-        return { success: false, error: err?.message || 'Google sign-in failed.' };
-      }
+  // Unified Continue with Google handler used by both Login and Signup pages:
+  // - Existing enrolled student/admin -> logs into their existing account normally
+  // - No account found for that Gmail -> creates a new Pending enrollment saving Google Name, Email & Picture
+  const authenticateWithGoogle = async (): Promise<{
+    success: boolean;
+    user?: User;
+    role?: UserRole;
+    status?: UserStatus;
+    isNewUser?: boolean;
+    notFound?: boolean;
+    error?: string;
+  }> => {
+    if (!isFirebaseConfigured() || !auth) {
+      return { success: false, error: 'Google authentication is not configured.' };
     }
-
-    // Local simulation fallback
-    const registeredUser = users.find((u) => u.role === 'student' || u.role === 'admin');
-    if (registeredUser) {
-      setCurrentUser(registeredUser);
-      setActiveRole(registeredUser.role);
-      loadUserCart(registeredUser.id);
-      saveState({ currentUser: registeredUser, activeRole: registeredUser.role });
-      saveRememberState(registeredUser.email, rememberMe);
-      addToast(`Signed in with Google as ${registeredUser.fullName}`, 'info');
-      return { success: true, role: registeredUser.role, status: registeredUser.status };
-    }
-
-    return {
-      success: false,
-      notFound: true,
-      error: 'No account found with this Google ID. Please complete enrollment first.',
-    };
-  };
-
-  const loginWithApple = async (rememberMe: boolean = true): Promise<{ success: boolean; role?: UserRole; status?: UserStatus; notFound?: boolean; error?: string }> => {
-    if (isFirebaseConfigured() && auth) {
-      try {
-        const fbUser = await loginWithFirebaseApple();
-        const syncedUser = await syncUserWithBackend(fbUser, { mode: 'login' });
-
-        if (!syncedUser) {
-          await logoutFromFirebase();
-          setCurrentUser(null);
-          setActiveRole('guest');
-          return {
-            success: false,
-            notFound: true,
-            error: 'No account found with this Apple ID. Please complete enrollment first.',
-          };
-        }
-
-        const localMatch = users.find((u) => u.email.toLowerCase() === (fbUser.email || '').toLowerCase());
-        const resolvedLevel = localMatch?.level || syncedUser.level || 'Beginner';
-        const resolvedStatus = (localMatch?.status === 'Active' || syncedUser.status === 'Active') ? 'Active' : (localMatch?.status || syncedUser.status);
-        const finalUser: User = { ...syncedUser, status: resolvedStatus, level: resolvedLevel };
-
-        setCurrentUser(finalUser);
-        setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-        loadUserCart(finalUser.id);
-        saveState({ currentUser: finalUser, activeRole: finalUser.role });
-        saveRememberState(finalUser.email, rememberMe);
-        addToast(`Apple sign-in successful! Welcome, ${finalUser.fullName}.`, 'success');
-        return { success: true, role: finalUser.role, status: finalUser.status };
-      } catch (err: any) {
-        if (err.code === 'auth/popup-closed-by-user') {
-          return { success: false, error: 'Apple sign-in window closed.' };
-        }
-        return { success: false, error: err?.message || 'Apple sign-in failed.' };
-      }
-    }
-
-    const registeredUser = users.find((u) => u.role === 'student' || u.role === 'admin');
-    if (registeredUser) {
-      setCurrentUser(registeredUser);
-      setActiveRole(registeredUser.role);
-      loadUserCart(registeredUser.id);
-      saveState({ currentUser: registeredUser, activeRole: registeredUser.role });
-      saveRememberState(registeredUser.email, rememberMe);
-      addToast(`Signed in with Apple as ${registeredUser.fullName}`, 'info');
-      return { success: true, role: registeredUser.role, status: registeredUser.status };
-    }
-
-    return {
-      success: false,
-      notFound: true,
-      error: 'No account found with this Apple ID. Please complete enrollment first.',
-    };
-  };
-
-  const signupWithGoogle = async (extraData?: { level?: StudentLevel; mobile?: string; dateOfBirth?: string }): Promise<{ success: boolean; role?: UserRole; status?: UserStatus; error?: string }> => {
-    if (isFirebaseConfigured() && auth) {
-      try {
-        const fbUser = await loginWithFirebaseGoogle();
-        const syncedUser = await syncUserWithBackend(fbUser, {
-          mode: 'signup',
-          isNewRegistration: true,
-          level: extraData?.level || 'Beginner',
-          mobile: extraData?.mobile,
-          dateOfBirth: extraData?.dateOfBirth,
+    isExplicitAuthInProgressRef.current = true;
+    sessionExpiredOnBootRef.current = false;
+    try {
+      const fbUser = await loginWithFirebaseGoogle();
+      const { user: syncedUser, isNewUser, googleDisabled, error: syncError } =
+        await syncUserWithBackendDetailed(fbUser, {
+          mode: 'login',
+          provider: 'google',
+          allowCreate: true,
         });
 
-        if (!syncedUser) {
-          return { success: false, error: 'Google enrollment could not be completed.' };
+      if (!syncedUser) {
+        await logoutFromFirebase();
+        setCurrentUser(null);
+        setActiveRole('guest');
+        writeStoredSession({ currentUser: null, activeRole: 'guest' });
+        const errMsg =
+          syncError || 'Could not complete Google authentication. Please try again.';
+        if (googleDisabled) {
+          addToast(errMsg, 'error');
         }
+        return {
+          success: false,
+          error: errMsg,
+        };
+      }
 
-        const localMatch = users.find((u) => u.email.toLowerCase() === (fbUser.email || '').toLowerCase());
-        const resolvedLevel = localMatch?.level || syncedUser.level || extraData?.level || 'Beginner';
-        const resolvedStatus = syncedUser.role === 'admin' ? 'Active' : (localMatch?.status || syncedUser.status || 'Pending');
-        const finalUser: User = { ...syncedUser, status: resolvedStatus, level: resolvedLevel };
+      const freshSession = createTimedSession(syncedUser, 'firebase');
+      writeStoredSession(freshSession);
+      setCurrentUser(syncedUser);
+      setActiveRole(freshSession.activeRole);
+      loadUserCart(syncedUser.id);
+      await refreshAllData();
+      const updatedUsers = await refreshUsers();
+      broadcastSync({ users: updatedUsers });
 
-        setCurrentUser(finalUser);
-        setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-        loadUserCart(finalUser.id);
-
-        const updatedUsers = [finalUser, ...users.filter((u) => u.email.toLowerCase() !== finalUser.email.toLowerCase())];
-        setUsers(updatedUsers);
-        saveState({ currentUser: finalUser, activeRole: finalUser.role, users: updatedUsers });
-
+      if (syncedUser.role === 'admin') {
+        addToast(`Welcome back, Administrator ${syncedUser.fullName}!`, 'success');
+      } else if (isNewUser) {
         addToast(
-          finalUser.role === 'admin'
-            ? `Welcome, Administrator ${finalUser.fullName}!`
-            : 'Enrollment submitted via Google! Waiting for academy admin approval.',
+          'New enrollment submitted with Google! Please complete your profile info while waiting for admin approval.',
           'success'
         );
-        return { success: true, role: finalUser.role, status: finalUser.status };
-      } catch (err: any) {
-        if (err.code === 'auth/popup-closed-by-user') {
-          return { success: false, error: 'Google sign-up window closed.' };
-        }
-        return { success: false, error: err?.message || 'Google sign-up failed.' };
+      } else if (syncedUser.status === 'Active') {
+        addToast(`Welcome back, ${syncedUser.fullName}!`, 'success');
+      } else {
+        addToast(`Signed in as ${syncedUser.fullName} (Status: ${syncedUser.status}).`, 'info');
       }
-    }
 
-    // Local simulation fallback
-    const newStudent: User = {
-      id: 'usr-std-' + (users.length + 1).toString().padStart(2, '0'),
-      fullName: 'Google Student',
-      email: `student.google${Date.now().toString().slice(-3)}@example.com`,
-      role: 'student',
-      mobile: extraData?.mobile || '+880 1700-000000',
-      dateOfBirth: extraData?.dateOfBirth || '2002-05-15',
-      level: extraData?.level || 'Beginner',
-      registrationDate: new Date().toISOString().split('T')[0],
-      status: 'Pending',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
-    };
-    const updatedUsers = [newStudent, ...users];
-    setUsers(updatedUsers);
-    setCurrentUser(newStudent);
-    setActiveRole('student');
-    saveState({ currentUser: newStudent, activeRole: 'student', users: updatedUsers });
-    addToast('Enrolled with Google! Waiting for academy admin approval.', 'success');
-    return { success: true, role: 'student', status: 'Pending' };
+      return {
+        success: true,
+        user: syncedUser,
+        role: syncedUser.role,
+        status: syncedUser.status,
+        isNewUser,
+      };
+    } catch (err: any) {
+      if (err.code === 'auth/popup-closed-by-user') {
+        return { success: false, error: 'Google sign-in window closed.' };
+      }
+      return { success: false, error: err?.message || 'Google authentication failed.' };
+    } finally {
+      isExplicitAuthInProgressRef.current = false;
+    }
   };
 
-  const signupWithApple = async (extraData?: { level?: StudentLevel; mobile?: string; dateOfBirth?: string }): Promise<{ success: boolean; role?: UserRole; status?: UserStatus; error?: string }> => {
-    if (isFirebaseConfigured() && auth) {
-      try {
-        const fbUser = await loginWithFirebaseApple();
-        const syncedUser = await syncUserWithBackend(fbUser, {
-          mode: 'signup',
-          isNewRegistration: true,
-          level: extraData?.level || 'Beginner',
-          mobile: extraData?.mobile,
-          dateOfBirth: extraData?.dateOfBirth,
-        });
+  const loginWithGoogle = async () => authenticateWithGoogle();
 
-        if (!syncedUser) {
-          return { success: false, error: 'Apple enrollment could not be completed.' };
-        }
-
-        const localMatch = users.find((u) => u.email.toLowerCase() === (fbUser.email || '').toLowerCase());
-        const resolvedLevel = localMatch?.level || syncedUser.level || extraData?.level || 'Beginner';
-        const resolvedStatus = syncedUser.role === 'admin' ? 'Active' : (localMatch?.status || syncedUser.status || 'Pending');
-        const finalUser: User = { ...syncedUser, status: resolvedStatus, level: resolvedLevel };
-
-        setCurrentUser(finalUser);
-        setActiveRole(finalUser.role === 'admin' ? 'admin' : 'student');
-        loadUserCart(finalUser.id);
-
-        const updatedUsers = [finalUser, ...users.filter((u) => u.email.toLowerCase() !== finalUser.email.toLowerCase())];
-        setUsers(updatedUsers);
-        saveState({ currentUser: finalUser, activeRole: finalUser.role, users: updatedUsers });
-
-        addToast(
-          finalUser.role === 'admin'
-            ? `Welcome, Administrator ${finalUser.fullName}!`
-            : 'Enrollment submitted via Apple! Waiting for academy admin approval.',
-          'success'
-        );
-        return { success: true, role: finalUser.role, status: finalUser.status };
-      } catch (err: any) {
-        if (err.code === 'auth/popup-closed-by-user') {
-          return { success: false, error: 'Apple sign-up window closed.' };
-        }
-        return { success: false, error: err?.message || 'Apple sign-up failed.' };
-      }
+  const loginWithApple = async (): Promise<{
+    success: boolean;
+    user?: User;
+    role?: UserRole;
+    status?: UserStatus;
+    notFound?: boolean;
+    error?: string;
+  }> => {
+    if (!isFirebaseConfigured() || !auth) {
+      return { success: false, error: 'Apple sign-in is not configured.' };
     }
+    isExplicitAuthInProgressRef.current = true;
+    sessionExpiredOnBootRef.current = false;
+    try {
+      const fbUser = await loginWithFirebaseApple();
+      const syncedUser = await syncUserWithBackend(fbUser, { mode: 'login' });
 
-    // Local simulation fallback
-    const newStudent: User = {
-      id: 'usr-std-' + (users.length + 1).toString().padStart(2, '0'),
-      fullName: 'Apple Student',
-      email: `student.apple${Date.now().toString().slice(-3)}@example.com`,
-      role: 'student',
-      mobile: extraData?.mobile || '+880 1700-000000',
-      dateOfBirth: extraData?.dateOfBirth || '2002-05-15',
-      level: extraData?.level || 'Beginner',
-      registrationDate: new Date().toISOString().split('T')[0],
-      status: 'Pending',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
-    };
-    const updatedUsers = [newStudent, ...users];
-    setUsers(updatedUsers);
-    setCurrentUser(newStudent);
-    setActiveRole('student');
-    saveState({ currentUser: newStudent, activeRole: 'student', users: updatedUsers });
-    addToast('Enrolled with Apple! Waiting for academy admin approval.', 'success');
-    return { success: true, role: 'student', status: 'Pending' };
+      if (!syncedUser) {
+        await logoutFromFirebase();
+        setCurrentUser(null);
+        setActiveRole('guest');
+        writeStoredSession({ currentUser: null, activeRole: 'guest' });
+        return {
+          success: false,
+          notFound: true,
+          error: 'No account found with this Apple ID. Please complete enrollment first.',
+        };
+      }
+
+      const freshSession = createTimedSession(syncedUser, 'firebase');
+      writeStoredSession(freshSession);
+      setCurrentUser(syncedUser);
+      setActiveRole(freshSession.activeRole);
+      loadUserCart(syncedUser.id);
+      await refreshAllData();
+      addToast(`Welcome, ${syncedUser.fullName}!`, 'success');
+      return { success: true, user: syncedUser, role: syncedUser.role, status: syncedUser.status };
+    } catch (err: any) {
+      if (err.code === 'auth/popup-closed-by-user') {
+        return { success: false, error: 'Apple sign-in window closed.' };
+      }
+      return { success: false, error: err?.message || 'Apple sign-in failed.' };
+    } finally {
+      isExplicitAuthInProgressRef.current = false;
+    }
   };
 
-  const signup = async (userData: Partial<User>): Promise<{ success: boolean; status?: UserStatus; error?: string }> => {
+  const signupWithGoogle = async () => authenticateWithGoogle();
+
+  const signupWithApple = async (extraData?: {
+    level?: StudentLevel;
+    mobile?: string;
+    dateOfBirth?: string;
+  }): Promise<{ success: boolean; user?: User; role?: UserRole; status?: UserStatus; error?: string }> => {
+    if (!isFirebaseConfigured() || !auth) {
+      return { success: false, error: 'Apple enrollment is not configured.' };
+    }
+    isExplicitAuthInProgressRef.current = true;
+    sessionExpiredOnBootRef.current = false;
+    try {
+      const fbUser = await loginWithFirebaseApple();
+      const syncedUser = await syncUserWithBackend(fbUser, {
+        mode: 'signup',
+        isNewRegistration: true,
+        level: extraData?.level || 'Beginner',
+        mobile: extraData?.mobile,
+        dateOfBirth: extraData?.dateOfBirth,
+      });
+
+      if (!syncedUser) {
+        return { success: false, error: 'Apple enrollment could not be saved to database.' };
+      }
+
+      const freshSession = createTimedSession(syncedUser, 'firebase');
+      writeStoredSession(freshSession);
+      setCurrentUser(syncedUser);
+      setActiveRole(freshSession.activeRole);
+      loadUserCart(syncedUser.id);
+
+      const updatedUsers = await refreshUsers();
+      broadcastSync({ users: updatedUsers });
+
+      addToast(
+        syncedUser.role === 'admin'
+          ? `Welcome, Administrator ${syncedUser.fullName}!`
+          : 'Enrollment submitted via Apple! Waiting for academy admin approval.',
+        'success'
+      );
+      return { success: true, user: syncedUser, role: syncedUser.role, status: syncedUser.status };
+    } catch (err: any) {
+      if (err.code === 'auth/popup-closed-by-user') {
+        return { success: false, error: 'Apple sign-up window closed.' };
+      }
+      return { success: false, error: err?.message || 'Apple sign-up failed.' };
+    } finally {
+      isExplicitAuthInProgressRef.current = false;
+    }
+  };
+
+  const signup = async (
+    userData: Partial<User>
+  ): Promise<{ success: boolean; status?: UserStatus; error?: string }> => {
     const email = (userData.email || '').trim().toLowerCase();
-    const pass = userData.password || 'password123';
-    const fullName = userData.fullName || 'Student';
+    const pass = userData.password || '';
+    const fullName = (userData.fullName || 'Student').trim();
+
+    if (!email || !pass) {
+      return { success: false, error: 'Email and password are required.' };
+    }
 
     if (isFirebaseConfigured() && auth) {
+      isExplicitAuthInProgressRef.current = true;
+      sessionExpiredOnBootRef.current = false;
       try {
         const fbUser = await registerWithFirebase(email, pass, fullName);
         const syncedUser = await syncUserWithBackend(fbUser, {
           fullName,
+          password: pass,
           mobile: userData.mobile,
           dateOfBirth: userData.dateOfBirth,
           level: userData.level || 'Beginner',
@@ -1072,144 +1329,66 @@ export const StoreProvider: React.FC<{
           mode: 'signup',
         });
 
-        // Set status to Pending
-        const pendingUser: User = {
-          id: syncedUser?.id || fbUser.uid,
-          firebaseUid: fbUser.uid,
-          email: syncedUser?.email || email,
-          fullName: syncedUser?.fullName || fullName,
-          role: 'student',
-          mobile: syncedUser?.mobile || userData.mobile || '',
-          dateOfBirth: syncedUser?.dateOfBirth || userData.dateOfBirth || '',
-          level: syncedUser?.level || userData.level || 'Beginner',
-          registrationDate: syncedUser?.registrationDate || new Date().toISOString().split('T')[0],
-          status: 'Pending',
-          avatarUrl: syncedUser?.avatarUrl || `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80`,
-        };
-        setCurrentUser(pendingUser);
-        setActiveRole('student');
+        if (!syncedUser) {
+          return { success: false, error: 'Could not persist account in database. Please try again.' };
+        }
 
-        const updatedUsers = [pendingUser, ...users.filter((u) => u.email.toLowerCase() !== email)];
-        setUsers(updatedUsers);
+        const freshSession = createTimedSession(syncedUser, 'firebase');
+        writeStoredSession(freshSession);
+        setCurrentUser(syncedUser);
+        setActiveRole(freshSession.activeRole);
 
-        saveState({
-          users: updatedUsers,
-          currentUser: pendingUser,
-          activeRole: 'student',
-        });
+        const updatedUsers = await refreshUsers();
+        broadcastSync({ users: updatedUsers });
 
         addToast('Student registration submitted! Waiting for academy admin approval.', 'success');
-        return { success: true, status: 'Pending' };
+        return { success: true, status: syncedUser.status };
       } catch (err: any) {
-        let msg = 'Registration failed. Please try again.';
+        let msg = err?.message || 'Registration failed. Please try again.';
         if (err.code === 'auth/email-already-in-use') {
           msg = 'An account with this email already exists. Please log in.';
         } else if (err.code === 'auth/weak-password') {
           msg = 'Password should be at least 6 characters long.';
         }
         return { success: false, error: msg };
+      } finally {
+        isExplicitAuthInProgressRef.current = false;
       }
     }
 
-    // Local fallback when Firebase is not yet configured
-    const newUser: User = {
-      id: 'usr-std-' + (users.length + 1).toString().padStart(2, '0'),
-      fullName,
-      email,
-      password: pass,
-      role: 'student',
-      mobile: userData.mobile || '+880 1700-000000',
-      dateOfBirth: userData.dateOfBirth || '2000-01-01',
-      level: userData.level || 'Beginner',
-      registrationDate: new Date().toISOString().split('T')[0],
-      status: 'Pending',
-      avatarUrl: `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=600&q=80`,
-    };
-
-    const newUsers = [newUser, ...users.filter((u) => u.email.toLowerCase() !== email)];
-    setUsers(newUsers);
-    setCurrentUser(newUser);
-    setActiveRole('student');
-
-    saveState({
-      users: newUsers,
-      currentUser: newUser,
-      activeRole: 'student',
-    });
-    addToast('Student registration submitted! Waiting for academy admin approval.', 'success');
-    return { success: true, status: 'Pending' };
-  };
-
-  const refreshCurrentUser = async (): Promise<User | null> => {
-    if (!currentUser) return null;
-    
-    // 1. Reconcile with latest in-memory users state first
-    const localMatch = users.find((u) =>
-      u.id === currentUser.id ||
-      (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
-    );
-    let resolvedUser: User = localMatch ? { ...currentUser, ...localMatch } : currentUser;
-
-    // Helper to check if any critical user fields changed
-    const userChanged = (a: User, b: User) =>
-      a.id !== b.id ||
-      a.fullName !== b.fullName ||
-      a.email !== b.email ||
-      a.mobile !== b.mobile ||
-      a.dateOfBirth !== b.dateOfBirth ||
-      a.avatarUrl !== b.avatarUrl ||
-      a.level !== b.level ||
-      a.status !== b.status ||
-      a.role !== b.role;
-
-    // 2. Fetch fresh user record from backend /api/users/[id]
+    // Backend MongoDB signup when Firebase is unavailable
     try {
-      const lookupKey = encodeURIComponent(currentUser.email || currentUser.firebaseUid || currentUser.id);
-      const res = await fetch(`/api/users/${lookupKey}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          resolvedUser = { ...resolvedUser, ...data.user };
-          if (userChanged(currentUser, resolvedUser)) {
-            const updatedUsers = users.map((u) =>
-              u.id === resolvedUser.id || (u.email && resolvedUser.email && u.email.toLowerCase() === resolvedUser.email.toLowerCase())
-                ? resolvedUser
-                : u
-            );
-            setUsers(updatedUsers);
-            setCurrentUser(resolvedUser);
-            saveState({ currentUser: resolvedUser, users: updatedUsers });
-          }
-          return resolvedUser;
-        }
+      const res = await fetch('/api/auth/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          firebaseUid: `user-${Date.now()}`,
+          email,
+          password: pass,
+          fullName,
+          mobile: userData.mobile || '',
+          dateOfBirth: userData.dateOfBirth || '',
+          level: userData.level || 'Beginner',
+          mode: 'signup',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.user) {
+        return { success: false, error: data.error || 'Registration failed.' };
       }
-    } catch (err) {
-      console.warn('refreshCurrentUser notice:', err);
+      const createdUser = data.user as User;
+      sessionExpiredOnBootRef.current = false;
+      const freshSession = createTimedSession(createdUser, 'backend');
+      writeStoredSession(freshSession);
+      setCurrentUser(createdUser);
+      setActiveRole(freshSession.activeRole);
+      const updatedUsers = await refreshUsers();
+      broadcastSync({ users: updatedUsers });
+      addToast('Student registration submitted! Waiting for academy admin approval.', 'success');
+      return { success: true, status: createdUser.status };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Registration failed.' };
     }
-
-    // If fetch failed or completed with localMatch
-    if (localMatch && userChanged(currentUser, resolvedUser)) {
-      setCurrentUser(resolvedUser);
-      saveState({ currentUser: resolvedUser });
-    }
-    return resolvedUser;
-  };
-
-  const refreshUsers = async (): Promise<User[]> => {
-    try {
-      const res = await fetch('/api/users');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.users && Array.isArray(data.users)) {
-          setUsers(data.users);
-          saveState({ users: data.users });
-          return data.users;
-        }
-      }
-    } catch (err) {
-      console.warn('refreshUsers notice:', err);
-    }
-    return users;
   };
 
   const logout = async () => {
@@ -1228,31 +1407,9 @@ export const StoreProvider: React.FC<{
     setCart([]);
     setCurrentUser(null);
     setActiveRole('guest');
-    saveState({ currentUser: null, activeRole: 'guest' });
+    writeStoredSession({ currentUser: null, activeRole: 'guest' });
+    broadcastSync({ forceLogout: true });
     addToast('Signed out successfully', 'info');
-  };
-
-  const resetPassword = async (
-    email: string,
-    newPassword?: string
-  ): Promise<{ success: boolean; error?: string }> => {
-    const normalizedEmail = email.toLowerCase().trim();
-    if (!normalizedEmail) {
-      return { success: false, error: 'Email address is required.' };
-    }
-
-    if (newPassword) {
-      const updatedUsers = users.map((u) =>
-        u.email.toLowerCase() === normalizedEmail ? { ...u, password: newPassword } : u
-      );
-      setUsers(updatedUsers);
-      saveState({ users: updatedUsers });
-      addToast('Password updated successfully.', 'success');
-      return { success: true };
-    }
-
-    const res = await requestPasswordResetLink(normalizedEmail);
-    return res;
   };
 
   const requestPasswordResetLink = async (
@@ -1270,7 +1427,7 @@ export const StoreProvider: React.FC<{
         body: JSON.stringify({ action: 'request-reset', email: normalizedEmail }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         addToast('Password reset link sent to your email! 📧', 'success');
         return {
           success: true,
@@ -1279,23 +1436,21 @@ export const StoreProvider: React.FC<{
           token: data.token,
         };
       }
-      return { success: false, error: data.error || 'No registered account found with this email address.' };
+      return {
+        success: false,
+        error: data.error || 'No registered account found with this email address.',
+      };
     } catch (e: any) {
-      // Fallback state check
-      const isKnown =
-        users.some((u) => u.email.toLowerCase() === normalizedEmail) ||
-        ['admin@guitart.com', 'ershad@guitart.com', (MOCK_ADMIN.email || '').toLowerCase()].includes(normalizedEmail);
-
-      if (!isKnown) {
-        return {
-          success: false,
-          error: 'No registered account found with this email address. Please make sure you have signed up first.',
-        };
-      }
-
-      addToast('Password reset instructions dispatched to your email.', 'info');
-      return { success: true };
+      return { success: false, error: e?.message || 'Failed to send password reset email.' };
     }
+  };
+
+  const resetPassword = async (email: string): Promise<{ success: boolean; error?: string }> => {
+    const normalizedEmail = email.toLowerCase().trim();
+    if (!normalizedEmail) {
+      return { success: false, error: 'Email address is required.' };
+    }
+    return requestPasswordResetLink(normalizedEmail);
   };
 
   const verifyPasswordResetToken = async (
@@ -1318,7 +1473,7 @@ export const StoreProvider: React.FC<{
         error: data.error,
       };
     } catch (e: any) {
-      return { success: true, valid: true, email, remainingSeconds: 600 };
+      return { success: false, valid: false, error: e?.message || 'Failed to verify reset token.' };
     }
   };
 
@@ -1344,120 +1499,105 @@ export const StoreProvider: React.FC<{
         }),
       });
       const data = await res.json();
-      if (!data.success) {
+      if (!res.ok || !data.success) {
         return { success: false, error: data.error || 'Password reset failed.' };
       }
-    } catch (e) {
-      console.warn('API reset failed, applying local state update:', e);
-    }
-
-    // Update local state / mock users
-    const updatedUsers = users.map((u) =>
-      u.email.toLowerCase() === normalizedEmail ? { ...u, password: newPassword } : u
-    );
-    setUsers(updatedUsers);
-    if (currentUser && currentUser.email.toLowerCase() === normalizedEmail) {
-      const updatedCurrent = { ...currentUser, password: newPassword };
-      setCurrentUser(updatedCurrent);
-      saveState({ users: updatedUsers, currentUser: updatedCurrent });
-    } else {
-      saveState({ users: updatedUsers });
-    }
-
-    addToast('Password has been reset successfully! 🔒', 'success');
-    return { success: true };
-  };
-
-  // Backwards compatibility helper
-  const switchUserRole = (role: 'student' | 'admin' | 'guest') => {
-    setActiveRole(role);
-    if (role === 'admin') {
-      setCurrentUser(MOCK_ADMIN);
-      loadUserCart(MOCK_ADMIN.id);
-      saveState({ currentUser: MOCK_ADMIN, activeRole: 'admin' });
-    } else if (role === 'student') {
-      const targetUser = users[0] || MOCK_STUDENTS[0];
-      setCurrentUser(targetUser);
-      loadUserCart(targetUser.id);
-      saveState({ currentUser: targetUser, activeRole: 'student' });
-    } else {
-      setCurrentUser(null);
+      // Clear any active Google/Firebase session so user signs in cleanly with email + new password
+      if (isFirebaseConfigured() && auth && auth.currentUser) {
+        try {
+          await logoutFromFirebase();
+        } catch {
+          // ignore
+        }
+      }
       setCart([]);
-      saveState({ currentUser: null, activeRole: 'guest' });
+      setCurrentUser(null);
+      setActiveRole('guest');
+      writeStoredSession({ currentUser: null, activeRole: 'guest' });
+      broadcastSync({ forceLogout: true });
+
+      addToast(
+        'Password updated! Please sign in with your email and new password (Continue with Google is now disabled). 🔒',
+        'success'
+      );
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Password reset failed.' };
     }
   };
 
-  const selectStudentUser = (studentId: string) => {
-    const found = users.find((u) => u.id === studentId);
-    if (found) {
-      setCurrentUser(found);
-      setActiveRole('student');
-      loadUserCart(found.id);
-      saveState({ currentUser: found, activeRole: 'student' });
-    }
-  };
+  // --- Profile & User Management Actions (MongoDB-synced) ---
 
   const updateProfile = async (data: Partial<User>): Promise<{ success: boolean; error?: string }> => {
     if (!currentUser) return { success: false, error: 'No active user found.' };
-    
-    // Students cannot modify their skill level, role, or approval status
-    const sanitizedData = { ...data };
-    if (currentUser.role !== 'admin') {
-      delete sanitizedData.level;
+
+    const isSelfStudent = currentUser.role !== 'admin';
+    const sanitizedData: Partial<User> = { ...data };
+    if (isSelfStudent) {
       delete sanitizedData.role;
       delete sanitizedData.status;
-    }
-
-    const updatedUser = { ...currentUser, ...sanitizedData };
-    setCurrentUser(updatedUser);
-    const updatedUsers = users.map((u) =>
-      u.id === currentUser.id || u.email.toLowerCase() === currentUser.email.toLowerCase()
-        ? updatedUser
-        : u
-    );
-    setUsers(updatedUsers);
-
-    if (currentUser.role === 'admin' && sanitizedData.fullName) {
-      setPlatformSettings((prev) => {
-        const updated = { ...prev, directorName: sanitizedData.fullName };
-        // platformSettings NOT saved to localStorage — it is always loaded from MongoDB
-        saveState({ users: updatedUsers, currentUser: updatedUser });
-        return updated;
-      });
-    } else {
-      saveState({ users: updatedUsers, currentUser: updatedUser });
-    }
-
-    // Sync to Firebase Auth if active
-    if (isFirebaseConfigured() && auth && auth.currentUser) {
-      try {
-        const { updateFirebaseUserInfo } = await import('@/lib/firebase');
-        await updateFirebaseUserInfo(sanitizedData.fullName, sanitizedData.avatarUrl);
-      } catch (fbErr) {
-        console.warn('Firebase profile sync notice:', fbErr);
+      delete sanitizedData.levelLocked;
+      // Student may set Guitar Skill Level strictly ONE TIME if not yet locked; afterwards Admin only
+      if (currentUser.levelLocked) {
+        delete sanitizedData.level;
       }
     }
 
-    // Sync to MongoDB
     try {
-      const searchKey = encodeURIComponent(currentUser.email || currentUser.firebaseUid || currentUser.id);
-      await fetch(`/api/users/${searchKey}`, {
+      const searchKey = encodeURIComponent(currentUser.id || currentUser.email);
+      const res = await fetch(`/api/users/${searchKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...sanitizedData,
           email: currentUser.email,
+          isSelfProfileUpdate: isSelfStudent,
         }),
       });
-    } catch (e) {
-      console.warn('Profile API sync failed (local state updated):', e);
+      const respData = await res.json();
+      if (!res.ok || !respData.success || !respData.user) {
+        const err = respData?.error || 'Failed to save profile to MongoDB.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedUser = respData.user as User;
+      const stored = readStoredSession();
+      setCurrentUser(savedUser);
+      if (stored) {
+        writeStoredSession(updateSessionUserPreservingExpiry(stored, savedUser));
+      }
+
+      setUsers((prev) => {
+        const next = prev.map((u) =>
+          u.id === savedUser.id || u.email.toLowerCase() === savedUser.email.toLowerCase()
+            ? savedUser
+            : u
+        );
+        broadcastSync({ users: next });
+        return next;
+      });
+
+      if (isFirebaseConfigured() && auth && auth.currentUser) {
+        try {
+          const { updateFirebaseUserInfo } = await import('@/lib/firebase');
+          await updateFirebaseUserInfo(savedUser.fullName, savedUser.avatarUrl);
+        } catch (fbErr) {
+          console.warn('Firebase profile sync notice:', fbErr);
+        }
+      }
+
+      addToast('Profile updated and synced to database! ✨', 'success');
+      return { success: true };
+    } catch (e: any) {
+      const err = e?.message || 'Failed to save profile.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    addToast('Profile updated successfully! ✨', 'success');
-    return { success: true };
   };
 
   const updateUserPassword = async (
-    currentPassword?: string,
+    _currentPassword?: string,
     newPassword?: string
   ): Promise<{ success: boolean; error?: string }> => {
     if (!newPassword || newPassword.length < 6) {
@@ -1475,20 +1615,8 @@ export const StoreProvider: React.FC<{
             error: 'For security, please sign out and sign in again before changing password.',
           };
         }
-        return { success: false, error: err?.message || 'Failed to update Firebase password.' };
+        return { success: false, error: err?.message || 'Failed to update password.' };
       }
-    }
-
-    if (currentUser) {
-      const updatedUser = { ...currentUser, password: newPassword };
-      setCurrentUser(updatedUser);
-      const updatedUsers = users.map((u) =>
-        u.id === currentUser.id || u.email.toLowerCase() === currentUser.email.toLowerCase()
-          ? updatedUser
-          : u
-      );
-      setUsers(updatedUsers);
-      saveState({ users: updatedUsers, currentUser: updatedUser });
     }
 
     addToast('Password updated successfully! 🔒', 'success');
@@ -1499,96 +1627,88 @@ export const StoreProvider: React.FC<{
     const student = users.find((u) => u.id === studentId);
     if (!student) return { success: false, error: 'Student not found.' };
 
-    // 1. Update user status to Active
-    const updatedUsers = users.map((u) => (u.id === studentId ? { ...u, status: 'Active' as UserStatus } : u));
-    setUsers(updatedUsers);
-
-    // 2. Ensure Lesson 1 is unlocked for this student
-    let updatedAccess = [...lessonAccess];
-    const lesson1 = lessons.find((l) => l.lessonNumber === 1);
-    if (lesson1) {
-      const existingL1 = updatedAccess.find((la) => la.studentId === studentId && la.lessonId === lesson1.id);
-      const now = new Date().toISOString().split('T')[0];
-      if (existingL1) {
-        updatedAccess = updatedAccess.map((la) =>
-          la.studentId === studentId && la.lessonId === lesson1.id
-            ? { ...la, isUnlocked: true, unlockedAt: la.unlockedAt || now }
-            : la
-        );
-      } else {
-        updatedAccess.push({ studentId, lessonId: lesson1.id, isUnlocked: true, unlockedAt: now });
-      }
-      setLessonAccess(updatedAccess);
-    }
-
-    if (currentUser && (currentUser.id === studentId || currentUser.email.toLowerCase() === student.email.toLowerCase())) {
-      const updatedCurrent = { ...currentUser, status: 'Active' as UserStatus };
-      setCurrentUser(updatedCurrent);
-      saveState({ users: updatedUsers, lessonAccess: updatedAccess, currentUser: updatedCurrent });
-    } else {
-      saveState({ users: updatedUsers, lessonAccess: updatedAccess });
-    }
-
-    // 3. Sync live to database
     try {
-      const lookupKey = encodeURIComponent(student.email || studentId);
-      await fetch(`/api/users/${lookupKey}`, {
+      const lookupKey = encodeURIComponent(student.id || student.email);
+      const res = await fetch(`/api/users/${lookupKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'Active',
-          email: student.email,
-          fullName: student.fullName,
-        }),
+        body: JSON.stringify({ status: 'Active' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.user) {
+        const err = data?.error || 'Failed to approve student.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedStudent = data.user as User;
+      setUsers((prev) => {
+        const next = prev.map((u) => (u.id === savedStudent.id ? savedStudent : u));
+        broadcastSync({ users: next });
+        return next;
       });
 
+      // Unlock Lesson #1 in MongoDB if a Lesson #1 exists
+      const lesson1 = lessons.find((l) => l.lessonNumber === 1);
       if (lesson1) {
+        const aliasStudentIds = Array.from(
+          new Set([student.firebaseUid, student.email?.toLowerCase()].filter(Boolean))
+        ) as string[];
         await fetch('/api/lesson-access', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ studentId, lessonId: lesson1.id, isUnlocked: true }),
+          body: JSON.stringify({
+            studentId: savedStudent.id,
+            aliasStudentIds,
+            lessonId: lesson1.id,
+            isUnlocked: true,
+          }),
         });
+        const freshAccess = await refreshLessonAccess();
+        broadcastSync({ lessonAccess: freshAccess });
       }
-    } catch (err) {
-      console.warn('Approve user API sync notice:', err);
-    }
 
-    addToast(`Student ${student.fullName} has been approved and activated! 🎉`, 'success');
-    return { success: true };
+      addToast(`Student ${savedStudent.fullName} has been approved and activated! 🎉`, 'success');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to approve student.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
+    }
   };
 
-  const denyUser = async (studentId: string, reason?: string): Promise<{ success: boolean; error?: string }> => {
+  const denyUser = async (studentId: string): Promise<{ success: boolean; error?: string }> => {
     const student = users.find((u) => u.id === studentId);
     if (!student) return { success: false, error: 'Student not found.' };
 
-    const updatedUsers = users.map((u) => (u.id === studentId ? { ...u, status: 'Rejected' as UserStatus } : u));
-    setUsers(updatedUsers);
-
-    if (currentUser && (currentUser.id === studentId || currentUser.email.toLowerCase() === student.email.toLowerCase())) {
-      const updatedCurrent = { ...currentUser, status: 'Rejected' as UserStatus };
-      setCurrentUser(updatedCurrent);
-      saveState({ users: updatedUsers, currentUser: updatedCurrent });
-    } else {
-      saveState({ users: updatedUsers });
-    }
-
     try {
-      const lookupKey = encodeURIComponent(student.email || studentId);
-      await fetch(`/api/users/${lookupKey}`, {
+      const lookupKey = encodeURIComponent(student.id || student.email);
+      const res = await fetch(`/api/users/${lookupKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'Rejected',
-          email: student.email,
-          fullName: student.fullName,
-        }),
+        body: JSON.stringify({ status: 'Rejected' }),
       });
-    } catch (err) {
-      console.warn('Deny user API sync notice:', err);
-    }
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.user) {
+        const err = data?.error || 'Failed to deny student.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
 
-    addToast(`Student application for ${student.fullName} was denied.`, 'info');
-    return { success: true };
+      const savedStudent = data.user as User;
+      setUsers((prev) => {
+        const next = prev.map((u) => (u.id === savedStudent.id ? savedStudent : u));
+        broadcastSync({ users: next });
+        return next;
+      });
+
+      addToast(`Student application for ${savedStudent.fullName} was denied.`, 'info');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to deny student.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
+    }
   };
 
   const updateUserStatus = async (
@@ -1598,366 +1718,494 @@ export const StoreProvider: React.FC<{
     const student = users.find((u) => u.id === studentId);
     if (!student) return { success: false, error: 'Student not found.' };
 
-    const updatedUsers = users.map((u) => (u.id === studentId ? { ...u, status } : u));
-    setUsers(updatedUsers);
-
-    if (currentUser && (currentUser.id === studentId || currentUser.email.toLowerCase() === student.email.toLowerCase())) {
-      const updatedCurrent = { ...currentUser, status };
-      setCurrentUser(updatedCurrent);
-      saveState({ users: updatedUsers, currentUser: updatedCurrent });
-    } else {
-      saveState({ users: updatedUsers });
-    }
-
     try {
-      const lookupKey = encodeURIComponent(student.email || studentId);
+      const lookupKey = encodeURIComponent(student.id || student.email);
       const res = await fetch(`/api/users/${lookupKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status,
-          email: student.email,
-          fullName: student.fullName,
-        }),
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.user) {
+        const err = data?.error || 'Failed to update student status.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedStudent = data.user as User;
+      setUsers((prev) => {
+        const next = prev.map((u) => (u.id === savedStudent.id ? savedStudent : u));
+        broadcastSync({ users: next });
+        return next;
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          const remapped = updatedUsers.map((u) =>
-            u.id === studentId || u.email.toLowerCase() === student.email.toLowerCase()
-              ? { ...u, ...data.user }
-              : u
-          );
-          setUsers(remapped);
-          saveState({ users: remapped });
-        }
-      }
-    } catch (err) {
-      console.warn('Student status sync with database notice (local state updated):', err);
+      addToast(`Student status updated to ${status} for ${savedStudent.fullName}`, 'success');
+      return { success: true };
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to update student status.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
     }
-
-    addToast(`Student status updated to ${status} for ${student.fullName}`, 'success');
-    return { success: true };
   };
 
   const updateUser = async (
     studentId: string,
     data: Partial<User>
   ): Promise<{ success: boolean; error?: string }> => {
-    const target = users.find((u) => u.id === studentId || (data.email && u.email.toLowerCase() === data.email.toLowerCase()));
-    const updatedUsers = users.map((u) =>
-      u.id === studentId || (target && u.email.toLowerCase() === target.email.toLowerCase())
-        ? { ...u, ...data }
-        : u
+    const target = users.find(
+      (u) => u.id === studentId || (data.email && u.email.toLowerCase() === data.email.toLowerCase())
     );
-    setUsers(updatedUsers);
-
-    if (currentUser && (currentUser.id === studentId || (target && currentUser.email.toLowerCase() === target.email.toLowerCase()))) {
-      const updatedCurrent = { ...currentUser, ...data };
-      setCurrentUser(updatedCurrent);
-      saveState({ users: updatedUsers, currentUser: updatedCurrent });
-    } else {
-      saveState({ users: updatedUsers });
-    }
-
     try {
-      const lookupKey = encodeURIComponent(target?.email || studentId);
+      const lookupKey = encodeURIComponent(target?.id || studentId);
       const res = await fetch(`/api/users/${lookupKey}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...data,
-          email: target?.email || data.email,
-          fullName: target?.fullName || data.fullName,
-        }),
+        body: JSON.stringify(data),
       });
-      if (res.ok) {
-        const respData = await res.json();
-        if (respData.user) {
-          const remapped = updatedUsers.map((u) =>
-            u.id === studentId || (target?.email && u.email.toLowerCase() === target.email.toLowerCase())
-              ? { ...u, ...respData.user }
-              : u
-          );
-          setUsers(remapped);
-          if (currentUser && (currentUser.id === studentId || (target && currentUser.email.toLowerCase() === target.email.toLowerCase()))) {
-            const updatedCurrent = { ...currentUser, ...respData.user };
-            setCurrentUser(updatedCurrent);
-            saveState({ users: remapped, currentUser: updatedCurrent });
-          } else {
-            saveState({ users: remapped });
-          }
-        }
+      const respData = await res.json();
+      if (!res.ok || !respData.success || !respData.user) {
+        const err = respData?.error || 'Failed to update student.';
+        addToast(err, 'error');
+        return { success: false, error: err };
       }
-    } catch (e) {
-      console.warn('Update user API sync notice:', e);
-    }
 
-    addToast('Student details updated successfully', 'success');
-    return { success: true };
+      const savedUser = respData.user as User;
+      setUsers((prev) => {
+        const next = prev.map((u) => (u.id === savedUser.id ? savedUser : u));
+        broadcastSync({ users: next });
+        return next;
+      });
+
+      addToast('Student details updated successfully', 'success');
+      return { success: true };
+    } catch (e: any) {
+      const msg = e?.message || 'Failed to update student.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
+    }
   };
 
   const deleteUser = async (studentId: string): Promise<{ success: boolean; error?: string }> => {
     const student = users.find((u) => u.id === studentId);
-    const updatedUsers = users.filter((u) => u.id !== studentId && (!student || u.email.toLowerCase() !== student.email.toLowerCase()));
-    setUsers(updatedUsers);
-
-    const updatedAccess = lessonAccess.filter((la) => la.studentId !== studentId);
-    setLessonAccess(updatedAccess);
-
-    const updatedProgress = lessonProgress.filter((lp) => lp.studentId !== studentId);
-    setLessonProgress(updatedProgress);
-
-    saveState({
-      users: updatedUsers,
-      lessonAccess: updatedAccess,
-      lessonProgress: updatedProgress,
-    });
-
     try {
-      await fetch(`/api/users/${studentId}`, {
-        method: 'DELETE',
-      });
-    } catch (e) {
-      console.warn('Delete user API sync notice:', e);
-    }
-
-    addToast(`Student ${student?.fullName || ''} deleted successfully`, 'info');
-    return { success: true };
-  };
-
-  const toggleLessonAccess = async (studentId: string, lessonId: string) => {
-    const targetStudent = users.find((u) => u.id === studentId || (u.email && studentId && u.email.toLowerCase() === studentId.toLowerCase()));
-    const studentIds = Array.from(new Set([
-      studentId,
-      targetStudent?.id,
-      targetStudent?.email?.toLowerCase(),
-      targetStudent?.firebaseUid
-    ].filter(Boolean))) as string[];
-
-    const existing = lessonAccess.find((la) => studentIds.includes(la.studentId) && la.lessonId === lessonId);
-    const newState = existing ? !existing.isUnlocked : true;
-
-    let updated = [...lessonAccess];
-    studentIds.forEach((sId) => {
-      const idx = updated.findIndex((la) => la.studentId === sId && la.lessonId === lessonId);
-      if (idx >= 0) {
-        updated[idx] = { ...updated[idx], isUnlocked: newState, unlockedAt: newState ? new Date().toISOString().split('T')[0] : undefined };
-      } else {
-        updated.push({ studentId: sId, lessonId, isUnlocked: newState, unlockedAt: newState ? new Date().toISOString().split('T')[0] : undefined });
+      const res = await fetch(`/api/users/${encodeURIComponent(studentId)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to delete student.';
+        addToast(err, 'error');
+        return { success: false, error: err };
       }
-    });
 
-    setLessonAccess(updated);
-    saveState({ lessonAccess: updated });
-    broadcastSync({ lessonAccess: updated });
-
-    try {
-      await Promise.all(
-        studentIds.map((sId) =>
-          fetch('/api/lesson-access', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ studentId: sId, lessonId, isUnlocked: newState }),
-          })
-        )
+      const identifiers = new Set(
+        [studentId, student?.id, student?.firebaseUid, student?.email?.toLowerCase()].filter(Boolean)
       );
-    } catch (e) {
-      console.warn('Lesson access API sync notice:', e);
+
+      setUsers((prev) => {
+        const next = prev.filter((u) => u.id !== studentId);
+        broadcastSync({ users: next });
+        return next;
+      });
+      setLessonAccess((prev) => {
+        const next = prev.filter((la) => !identifiers.has(la.studentId));
+        broadcastSync({ lessonAccess: next });
+        return next;
+      });
+      setLessonProgress((prev) => {
+        const next = prev.filter((lp) => !identifiers.has(lp.studentId));
+        broadcastSync({ lessonProgress: next });
+        return next;
+      });
+      setAttendance((prev) => {
+        const next = prev.filter((a) => !identifiers.has(a.studentId));
+        broadcastSync({ attendance: next });
+        return next;
+      });
+
+      addToast(`Student ${student?.fullName || ''} deleted permanently`, 'info');
+      return { success: true };
+    } catch (e: any) {
+      const msg = e?.message || 'Failed to delete student.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
     }
-    addToast('Lesson access permissions updated', 'success');
   };
 
-  const bulkSetLessonAccess = async (studentId: string, lessonIds: string[], isUnlocked: boolean) => {
-    const targetStudent = users.find((u) => u.id === studentId || (u.email && studentId && u.email.toLowerCase() === studentId.toLowerCase()));
-    const studentIds = Array.from(new Set([
-      studentId,
-      targetStudent?.id,
-      targetStudent?.email?.toLowerCase(),
-      targetStudent?.firebaseUid
-    ].filter(Boolean))) as string[];
+  // --- Lesson Access, Progress & Curriculum CRUD (strictly MongoDB-synced) ---
 
-    let updated = [...lessonAccess];
-    studentIds.forEach((sId) => {
-      lessonIds.forEach((lessonId) => {
-        const idx = updated.findIndex((la) => la.studentId === sId && la.lessonId === lessonId);
-        if (idx >= 0) {
-          updated[idx] = { ...updated[idx], isUnlocked, unlockedAt: isUnlocked ? new Date().toISOString().split('T')[0] : undefined };
-        } else {
-          updated.push({ studentId: sId, lessonId, isUnlocked, unlockedAt: isUnlocked ? new Date().toISOString().split('T')[0] : undefined });
-        }
-      });
-    });
+  const toggleLessonAccess = async (
+    studentId: string,
+    lessonId: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const targetStudent = users.find(
+      (u) =>
+        u.id === studentId ||
+        (u.email && studentId && u.email.toLowerCase() === studentId.toLowerCase())
+    );
+    const canonicalStudentId = targetStudent?.id || studentId;
+    const aliasStudentIds = Array.from(
+      new Set(
+        [studentId, targetStudent?.email?.toLowerCase(), targetStudent?.firebaseUid].filter(
+          (id): id is string => Boolean(id) && id !== canonicalStudentId
+        )
+      )
+    );
+    const allIds = [canonicalStudentId, ...aliasStudentIds];
 
-    setLessonAccess(updated);
-    saveState({ lessonAccess: updated });
-    broadcastSync({ lessonAccess: updated });
+    const existingCanonical = lessonAccess.find(
+      (la) => la.studentId === canonicalStudentId && la.lessonId === lessonId
+    );
+    const existingAny =
+      existingCanonical ||
+      lessonAccess.find((la) => allIds.includes(la.studentId) && la.lessonId === lessonId);
+    const newState = existingAny ? !existingAny.isUnlocked : true;
 
     try {
-      const promises: Promise<any>[] = [];
-      studentIds.forEach((sId) => {
-        lessonIds.forEach((lessonId) => {
-          promises.push(
-            fetch('/api/lesson-access', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ studentId: sId, lessonId, isUnlocked }),
-            })
-          );
-        });
-      });
-      await Promise.all(promises);
-    } catch (e) {
-      console.warn('Bulk lesson access API sync notice:', e);
-    }
-    addToast(`Lessons ${isUnlocked ? 'unlocked' : 'locked'} in bulk`, 'success');
-  };
-
-  const markLessonProgress = async (lessonId: string, status: 'Unlocked' | 'In Progress' | 'Completed') => {
-    if (!currentUser) return;
-    const studentId = currentUser.id;
-    const existingIdx = lessonProgress.findIndex((lp) => lp.studentId === studentId && lp.lessonId === lessonId);
-    let updated: UserLessonProgress[];
-    const now = new Date().toISOString().split('T')[0];
-
-    if (existingIdx >= 0) {
-      updated = [...lessonProgress];
-      updated[existingIdx] = {
-        ...updated[existingIdx],
-        status,
-        lastAccessed: now,
-        completedAt: status === 'Completed' ? now : updated[existingIdx].completedAt,
-      };
-    } else {
-      updated = [...lessonProgress, { studentId, lessonId, status, lastAccessed: now, completedAt: status === 'Completed' ? now : undefined }];
-    }
-    setLessonProgress(updated);
-    saveState({ lessonProgress: updated });
-    try {
-      await fetch('/api/lesson-progress', {
+      const res = await fetch('/api/lesson-access', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentId, lessonId, status }),
+        body: JSON.stringify({
+          studentId: canonicalStudentId,
+          aliasStudentIds,
+          lessonId,
+          isUnlocked: newState,
+        }),
       });
-    } catch (e) {
-      console.warn('Lesson progress API sync failed (local state updated):', e);
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to update lesson access.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedRecord: LessonAccess = Array.isArray(data.records)
+        ? data.records[0]
+        : data.lessonAccess;
+
+      setLessonAccess((prev) => {
+        const filtered = prev.filter(
+          (la) => !(allIds.includes(la.studentId) && la.lessonId === lessonId)
+        );
+        const next = [...filtered, savedRecord];
+        broadcastSync({ lessonAccess: next });
+        return next;
+      });
+
+      addToast(`Lesson ${newState ? 'unlocked' : 'locked'} for student`, 'success');
+      return { success: true };
+    } catch (e: any) {
+      const msg = e?.message || 'Failed to update lesson access.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
     }
-    addToast(
-      status === 'Completed'
-        ? 'Lesson marked as completed! 🎉'
-        : status === 'In Progress'
-        ? 'Lesson status updated to In Progress ⏳'
-        : 'Lesson status reset to Unlocked',
-      'success'
-    );
   };
 
-  const createLesson = async (lessonData: Omit<Lesson, 'id' | 'createdAt'>) => {
+  const bulkSetLessonAccess = async (
+    studentId: string,
+    lessonIds: string[],
+    isUnlocked: boolean
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!lessonIds.length) return { success: true };
+
+    const targetStudent = users.find(
+      (u) =>
+        u.id === studentId ||
+        (u.email && studentId && u.email.toLowerCase() === studentId.toLowerCase())
+    );
+    const canonicalStudentId = targetStudent?.id || studentId;
+    const aliasStudentIds = Array.from(
+      new Set(
+        [studentId, targetStudent?.email?.toLowerCase(), targetStudent?.firebaseUid].filter(
+          (id): id is string => Boolean(id) && id !== canonicalStudentId
+        )
+      )
+    );
+    const allIds = [canonicalStudentId, ...aliasStudentIds];
+
+    try {
+      const res = await fetch('/api/lesson-access', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: canonicalStudentId,
+          aliasStudentIds,
+          lessonIds,
+          isUnlocked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to update bulk lesson access.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedRecords: LessonAccess[] = Array.isArray(data.records)
+        ? data.records
+        : [data.lessonAccess];
+
+      setLessonAccess((prev) => {
+        const filtered = prev.filter(
+          (la) => !(allIds.includes(la.studentId) && lessonIds.includes(la.lessonId))
+        );
+        const next = [...filtered, ...savedRecords];
+        broadcastSync({ lessonAccess: next });
+        return next;
+      });
+
+      addToast(`Lessons ${isUnlocked ? 'unlocked' : 'locked'} in bulk`, 'success');
+      return { success: true };
+    } catch (e: any) {
+      const msg = e?.message || 'Failed to update bulk lesson access.';
+      addToast(msg, 'error');
+      return { success: false, error: msg };
+    }
+  };
+
+  const markLessonProgress = async (
+    lessonId: string,
+    status: 'Unlocked' | 'In Progress' | 'Completed'
+  ) => {
+    if (!currentUser) return;
+    const rosterStudent = usersRef.current.find(
+      (u) =>
+        u.id === currentUser.id ||
+        (currentUser.firebaseUid && u.firebaseUid === currentUser.firebaseUid) ||
+        (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
+    );
+    const studentId = rosterStudent?.id || currentUser.id;
+    const aliasStudentIds = Array.from(
+      new Set(
+        [
+          currentUser.id,
+          currentUser.firebaseUid,
+          currentUser.email?.toLowerCase(),
+          rosterStudent?.id,
+          rosterStudent?.firebaseUid,
+          rosterStudent?.email?.toLowerCase(),
+        ].filter((val): val is string => Boolean(val) && val !== studentId)
+      )
+    );
+    const allIds = [studentId, ...aliasStudentIds];
+
+    try {
+      const res = await fetch('/api/lesson-progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId, aliasStudentIds, lessonId, status }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.lessonProgress) {
+        addToast(data?.error || 'Failed to update lesson progress.', 'error');
+        return;
+      }
+
+      const saved = data.lessonProgress as UserLessonProgress;
+      setLessonProgress((prev) => {
+        const cleaned = prev.filter(
+          (lp) => !(allIds.includes(lp.studentId) && lp.lessonId === lessonId)
+        );
+        const next = [...cleaned, saved];
+        broadcastSync({ lessonProgress: next });
+        return next;
+      });
+
+      addToast(
+        status === 'Completed'
+          ? 'Lesson marked as completed! 🎉'
+          : status === 'In Progress'
+          ? 'Lesson status updated to In Progress ⏳'
+          : 'Lesson status reset to Unlocked',
+        'success'
+      );
+    } catch (e: any) {
+      addToast(e?.message || 'Failed to save lesson progress.', 'error');
+    }
+  };
+
+  const createLesson = async (
+    lessonData: Omit<Lesson, 'id' | 'createdAt'>
+  ): Promise<{ success: boolean; lesson?: Lesson; error?: string }> => {
     try {
       const res = await fetch('/api/lessons', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(lessonData),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const newLesson = data.lesson as Lesson;
-        const updated = [...lessons, newLesson];
-        setLessons(updated);
-        saveState({ lessons: updated });
-        addToast('New lesson created successfully', 'success');
-        return;
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.lesson) {
+        const err = data?.error || 'Failed to save lesson to MongoDB.';
+        addToast(err, 'error');
+        return { success: false, error: err };
       }
-    } catch (e) {
-      console.warn('Create lesson API failed, using local fallback:', e);
+
+      const newLesson = data.lesson as Lesson;
+      setLessons((prev) => {
+        const next = sortLessons([...prev.filter((l) => l.id !== newLesson.id), newLesson]);
+        broadcastSync({ lessons: next });
+        return next;
+      });
+
+      addToast('New lesson created and synced with MongoDB!', 'success');
+      return { success: true, lesson: newLesson };
+    } catch (e: any) {
+      const err = e?.message || 'Network error while creating lesson.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    // Local fallback
-    const newLesson: Lesson = { ...lessonData, id: 'lsn-' + Date.now(), createdAt: new Date().toISOString().split('T')[0] };
-    const updated = [...lessons, newLesson];
-    setLessons(updated);
-    saveState({ lessons: updated });
-    addToast('New lesson created (offline mode)', 'success');
   };
 
-  const updateLesson = async (id: string, lessonData: Partial<Lesson>) => {
-    const updated = lessons.map((l) => (l.id === id ? { ...l, ...lessonData } : l));
-    setLessons(updated);
-    saveState({ lessons: updated });
+  const updateLesson = async (
+    id: string,
+    lessonData: Partial<Lesson>
+  ): Promise<{ success: boolean; lesson?: Lesson; error?: string }> => {
     try {
-      await fetch(`/api/lessons/${id}`, {
+      const res = await fetch(`/api/lessons/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(lessonData),
       });
-    } catch (e) {
-      console.warn('Update lesson API sync failed (local state updated):', e);
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.lesson) {
+        const err = data?.error || 'Failed to update lesson in MongoDB.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedLesson = data.lesson as Lesson;
+      setLessons((prev) => {
+        const next = sortLessons(prev.map((l) => (l.id === id ? savedLesson : l)));
+        broadcastSync({ lessons: next });
+        return next;
+      });
+
+      addToast('Lesson updated and synced!', 'success');
+      return { success: true, lesson: savedLesson };
+    } catch (e: any) {
+      const err = e?.message || 'Network error while updating lesson.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    addToast('Lesson updated successfully', 'success');
   };
 
-  const deleteLesson = async (id: string) => {
-    const updated = lessons.filter((l) => l.id !== id);
-    setLessons(updated);
-    saveState({ lessons: updated });
+  const deleteLesson = async (id: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      await fetch(`/api/lessons/${id}`, { method: 'DELETE' });
-    } catch (e) {
-      console.warn('Delete lesson API sync failed (local state updated):', e);
+      const res = await fetch(`/api/lessons/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to delete lesson.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      setLessons((prev) => {
+        const next = prev.filter((l) => l.id !== id);
+        broadcastSync({ lessons: next });
+        return next;
+      });
+      setLessonAccess((prev) => {
+        const next = prev.filter((la) => la.lessonId !== id);
+        broadcastSync({ lessonAccess: next });
+        return next;
+      });
+      setLessonProgress((prev) => {
+        const next = prev.filter((lp) => lp.lessonId !== id);
+        broadcastSync({ lessonProgress: next });
+        return next;
+      });
+
+      addToast('Lesson deleted from database', 'info');
+      return { success: true };
+    } catch (e: any) {
+      const err = e?.message || 'Network error while deleting lesson.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    addToast('Lesson deleted', 'info');
   };
 
-  const recordAttendance = async (attendanceData: Omit<Attendance, 'id'>) => {
+  // --- Attendance ---
+
+  const recordAttendance = async (
+    attendanceData: Omit<Attendance, 'id'>
+  ): Promise<{ success: boolean; attendance?: Attendance; error?: string }> => {
     try {
       const res = await fetch('/api/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(attendanceData),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const newRecord = data.attendance as Attendance;
-        const updated = [newRecord, ...attendance];
-        setAttendance(updated);
-        saveState({ attendance: updated });
-        addToast(`Recorded attendance for ${attendanceData.studentName}`, 'success');
-        return;
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.attendance) {
+        const err = data?.error || 'Failed to record attendance.';
+        addToast(err, 'error');
+        return { success: false, error: err };
       }
-    } catch (e) {
-      console.warn('Attendance API failed, using local fallback:', e);
+
+      const newRecord = data.attendance as Attendance;
+      setAttendance((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            item.id !== newRecord.id &&
+            !(item.studentId === newRecord.studentId && item.date === newRecord.date)
+        );
+        const next = [newRecord, ...filtered].sort((a, b) => b.date.localeCompare(a.date));
+        broadcastSync({ attendance: next });
+        return next;
+      });
+
+      addToast(`Saved attendance for ${attendanceData.studentName}`, 'success');
+      return { success: true, attendance: newRecord };
+    } catch (e: any) {
+      const err = e?.message || 'Network error recording attendance.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    // Local fallback
-    const newRecord: Attendance = { ...attendanceData, id: 'att-' + Date.now() };
-    const updated = [newRecord, ...attendance];
-    setAttendance(updated);
-    saveState({ attendance: updated });
-    addToast(`Recorded attendance for ${attendanceData.studentName}`, 'success');
   };
+
+  const deleteAttendance = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const res = await fetch(`/api/attendance?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to delete attendance record.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      setAttendance((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        broadcastSync({ attendance: next });
+        return next;
+      });
+
+      addToast('Attendance record removed.', 'info');
+      return { success: true };
+    } catch (e: any) {
+      const err = e?.message || 'Network error deleting attendance.';
+      addToast(err, 'error');
+      return { success: false, error: err };
+    }
+  };
+
+  // --- Cart & Merchandise CRUD ---
 
   const addToCart = (product: Product, quantity = 1) => {
     const existing = cart.find((item) => item.product.id === product.id);
-    let updatedCart: CartItem[];
-    if (existing) {
-      updatedCart = cart.map((item) =>
-        item.product.id === product.id ? { ...item, quantity: item.quantity + quantity } : item
-      );
-    } else {
-      updatedCart = [...cart, { product, quantity }];
-    }
+    const updatedCart = existing
+      ? cart.map((item) =>
+          item.product.id === product.id ? { ...item, quantity: item.quantity + quantity } : item
+        )
+      : [...cart, { product, quantity }];
     setCart(updatedCart);
-    if (currentUser?.id) {
-      saveUserCart(updatedCart, currentUser.id);
-    }
+    if (currentUser?.id) saveUserCart(updatedCart, currentUser.id);
     addToast(`Added ${product.name} to cart`, 'success');
   };
 
   const removeFromCart = (productId: string) => {
     const updatedCart = cart.filter((item) => item.product.id !== productId);
     setCart(updatedCart);
-    if (currentUser?.id) {
-      saveUserCart(updatedCart, currentUser.id);
-    }
+    if (currentUser?.id) saveUserCart(updatedCart, currentUser.id);
     addToast('Item removed from cart', 'info');
   };
 
@@ -1970,9 +2218,7 @@ export const StoreProvider: React.FC<{
       item.product.id === productId ? { ...item, quantity } : item
     );
     setCart(updatedCart);
-    if (currentUser?.id) {
-      saveUserCart(updatedCart, currentUser.id);
-    }
+    if (currentUser?.id) saveUserCart(updatedCart, currentUser.id);
   };
 
   const clearCart = () => {
@@ -1980,261 +2226,412 @@ export const StoreProvider: React.FC<{
     if (currentUser?.id && typeof window !== 'undefined') {
       try {
         localStorage.removeItem(`guitart_cart_${currentUser.id}`);
-      } catch (e) {}
+      } catch {
+        // ignore
+      }
     }
   };
 
-  const createProduct = async (productData: Omit<Product, 'id'>) => {
+  const createProduct = async (
+    productData: Omit<Product, 'id'>
+  ): Promise<{ success: boolean; product?: Product; error?: string }> => {
     try {
       const res = await fetch('/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(productData),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const newProduct = data.product as Product;
-        const updated = [...products, newProduct];
-        setProducts(updated);
-        saveState({ products: updated });
-        addToast('Product added to merchandise catalog', 'success');
-        return;
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.product) {
+        const err = data?.error || 'Failed to add product to database.';
+        addToast(err, 'error');
+        return { success: false, error: err };
       }
-    } catch (e) {
-      console.warn('Create product API failed, using local fallback:', e);
+
+      const newProduct = data.product as Product;
+      setProducts((prev) => {
+        const next = [newProduct, ...prev];
+        broadcastSync({ products: next });
+        return next;
+      });
+      addToast('Product added to merchandise catalog!', 'success');
+      return { success: true, product: newProduct };
+    } catch (e: any) {
+      const err = e?.message || 'Network error adding product.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    const newProduct: Product = { ...productData, id: 'prd-' + Date.now() };
-    const updated = [...products, newProduct];
-    setProducts(updated);
-    saveState({ products: updated });
-    addToast('Product added (offline mode)', 'success');
   };
 
-  const updateProduct = async (id: string, productData: Partial<Product>) => {
-    const updated = products.map((p) => (p.id === id ? { ...p, ...productData } : p));
-    setProducts(updated);
-    saveState({ products: updated });
+  const updateProduct = async (
+    id: string,
+    productData: Partial<Product>
+  ): Promise<{ success: boolean; product?: Product; error?: string }> => {
     try {
-      await fetch(`/api/products/${id}`, {
+      const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(productData),
       });
-    } catch (e) {
-      console.warn('Update product API sync failed (local state updated):', e);
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.product) {
+        const err = data?.error || 'Failed to update product.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      const savedProduct = data.product as Product;
+      setProducts((prev) => {
+        const next = prev.map((p) => (p.id === id ? savedProduct : p));
+        broadcastSync({ products: next });
+        return next;
+      });
+      addToast('Product updated successfully', 'success');
+      return { success: true, product: savedProduct };
+    } catch (e: any) {
+      const err = e?.message || 'Network error updating product.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    addToast('Product updated successfully', 'success');
   };
 
-  const deleteProduct = async (id: string) => {
-    const updated = products.filter((p) => p.id !== id);
-    setProducts(updated);
-    saveState({ products: updated });
+  const deleteProduct = async (id: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      await fetch(`/api/products/${id}`, { method: 'DELETE' });
-    } catch (e) {
-      console.warn('Delete product API sync failed (local state updated):', e);
+      const res = await fetch(`/api/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to delete product.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+
+      setProducts((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        broadcastSync({ products: next });
+        return next;
+      });
+      addToast('Product deleted from store', 'info');
+      return { success: true };
+    } catch (e: any) {
+      const err = e?.message || 'Network error deleting product.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    addToast('Product deleted from store', 'info');
   };
 
-  const placeOrder = (orderData: Omit<Order, 'id' | 'createdAt' | 'orderStatus' | 'paymentStatus'>): Order => {
-    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-    const newOrder: Order = {
-      ...orderData,
-      id: `ORD-${Date.now()}`,
-      paymentStatus: 'Pending',
-      orderStatus: 'Pending',
-      createdAt: nowStr,
-    };
+  // --- Orders ---
 
-    // If a coupon was used, increment usage count and sync
-    if (orderData.couponCode) {
-      const cleanCode = orderData.couponCode.trim().toUpperCase();
-      const updatedCoupons = coupons.map((c) =>
-        c.code.toUpperCase() === cleanCode ? { ...c, usageCount: (c.usageCount || 0) + 1 } : c
-      );
-      setCoupons(updatedCoupons);
-      saveState({ coupons: updatedCoupons });
-      fetch('/api/billing', {
+  const placeOrder = async (
+    orderData: Omit<Order, 'id' | 'createdAt' | 'orderStatus' | 'paymentStatus'>
+  ): Promise<Order | null> => {
+    try {
+      const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'updateCoupons', coupons: updatedCoupons }),
-      }).catch((e) => console.warn('Coupon usage sync failed:', e));
+        body: JSON.stringify(orderData),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.order) {
+        addToast(data?.error || 'Failed to place order.', 'error');
+        return null;
+      }
+
+      const savedOrder = data.order as Order;
+
+      if (orderData.couponCode) {
+        const cleanCode = orderData.couponCode.trim().toUpperCase();
+        const updatedCoupons = coupons.map((c) =>
+          c.code.toUpperCase() === cleanCode ? { ...c, usageCount: (c.usageCount || 0) + 1 } : c
+        );
+        setCoupons(updatedCoupons);
+        broadcastSync({ coupons: updatedCoupons });
+        fetch('/api/billing', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'updateCoupons', coupons: updatedCoupons }),
+        }).catch(() => {});
+      }
+
+      setOrders((prev) => {
+        const next = [savedOrder, ...prev];
+        broadcastSync({ orders: next });
+        return next;
+      });
+      clearCart();
+      addToast('Order placed successfully!', 'success');
+      return savedOrder;
+    } catch (e: any) {
+      addToast(e?.message || 'Network error placing order.', 'error');
+      return null;
     }
-
-    // Fire-and-forget API call; local state updates immediately
-    fetch('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newOrder),
-    })
-      .then(async (res) => {
-        if (res.ok) {
-          const data = await res.json();
-          // Update local order id to match MongoDB id
-          setOrders((prev) => prev.map((o) => (o.id === newOrder.id ? { ...o, id: data.order.id } : o)));
-        }
-      })
-      .catch((e) => console.warn('Place order API sync failed (local state updated):', e));
-
-    const updated = [newOrder, ...orders];
-    setOrders(updated);
-    clearCart();
-    saveState({ orders: updated, cart: [] });
-    addToast('Order placed successfully!', 'success');
-    return newOrder;
   };
 
   const verifyBkashPayment = async (orderId: string) => {
-    const updated = orders.map((o) =>
-      o.id === orderId ? { ...o, paymentStatus: 'Verified' as PaymentStatus, orderStatus: 'Confirmed' as OrderStatus } : o
-    );
-    setOrders(updated);
-    saveState({ orders: updated });
     try {
-      await fetch(`/api/orders/${orderId}`, {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paymentStatus: 'Verified', orderStatus: 'Confirmed' }),
       });
-    } catch (e) {
-      console.warn('Verify bKash API sync failed (local state updated):', e);
+      if (!res.ok) {
+        addToast('Failed to verify payment in database.', 'error');
+        return;
+      }
+      setOrders((prev) => {
+        const next = prev.map((o) =>
+          o.id === orderId
+            ? { ...o, paymentStatus: 'Verified' as PaymentStatus, orderStatus: 'Confirmed' as OrderStatus }
+            : o
+        );
+        broadcastSync({ orders: next });
+        return next;
+      });
+      addToast(`bKash Payment Verified for order ${orderId}`, 'success');
+    } catch {
+      addToast('Failed to verify payment.', 'error');
     }
-    addToast(`bKash Payment Verified for order ${orderId}`, 'success');
   };
 
   const updateOrderStatus = async (orderId: string, orderStatus: OrderStatus) => {
-    const updated = orders.map((o) => (o.id === orderId ? { ...o, orderStatus } : o));
-    setOrders(updated);
-    saveState({ orders: updated });
     try {
-      await fetch(`/api/orders/${orderId}`, {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderStatus }),
       });
-    } catch (e) {
-      console.warn('Update order status API sync failed (local state updated):', e);
+      if (!res.ok) {
+        addToast('Failed to update order status.', 'error');
+        return;
+      }
+      setOrders((prev) => {
+        const next = prev.map((o) => (o.id === orderId ? { ...o, orderStatus } : o));
+        broadcastSync({ orders: next });
+        return next;
+      });
+      addToast(`Order status set to ${orderStatus}`, 'info');
+    } catch {
+      addToast('Failed to update order status.', 'error');
     }
-    addToast(`Order status set to ${orderStatus}`, 'info');
   };
 
   const updatePaymentStatus = async (orderId: string, paymentStatus: PaymentStatus) => {
-    const updated = orders.map((o) => (o.id === orderId ? { ...o, paymentStatus } : o));
-    setOrders(updated);
-    saveState({ orders: updated });
     try {
-      await fetch(`/api/orders/${orderId}`, {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ paymentStatus }),
       });
-    } catch (e) {
-      console.warn('Update payment status API sync failed (local state updated):', e);
+      if (!res.ok) {
+        addToast('Failed to update payment status.', 'error');
+        return;
+      }
+      setOrders((prev) => {
+        const next = prev.map((o) => (o.id === orderId ? { ...o, paymentStatus } : o));
+        broadcastSync({ orders: next });
+        return next;
+      });
+      addToast(`Payment status updated to ${paymentStatus} for order #${orderId.slice(-6)}`, 'success');
+    } catch {
+      addToast('Failed to update payment status.', 'error');
     }
-    addToast(`Payment status updated to ${paymentStatus} for order #${orderId.slice(-6)}`, 'success');
   };
 
-  const updateCmsSection = async (id: string, data: Partial<HomepageSection>) => {
-    const updated = cmsSections.map((sec) => (sec.id === id ? { ...sec, ...data } : sec));
-    setCmsSections(updated);
-    saveState({ cmsSections: updated });
+  // --- CMS Actions ---
+
+  const updateCmsSection = async (
+    id: string,
+    data: Partial<HomepageSection>
+  ): Promise<{ success: boolean; section?: HomepageSection; error?: string }> => {
     try {
-      await fetch(`/api/cms?key=${id}`, {
+      const res = await fetch(`/api/cms?key=${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
-    } catch (e) {
-      console.warn('CMS section API sync failed (local state updated):', e);
+      const resp = await res.json().catch(() => ({}));
+      if (!res.ok || !resp.success) {
+        const errMsg = resp?.error || 'Failed to update homepage section.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      if (Array.isArray(resp.cmsSections) && resp.cmsSections.length > 0) {
+        setCmsSections(resp.cmsSections);
+        broadcastSync({ cmsSections: resp.cmsSections });
+      } else if (resp.cmsSection) {
+        setCmsSections((prev) => {
+          const next = prev.map((sec) => (sec.id === id ? { ...sec, ...resp.cmsSection } : sec));
+          broadcastSync({ cmsSections: next });
+          return next;
+        });
+      }
+      addToast('Section saved & synced live to MongoDB', 'success');
+      return { success: true, section: resp.cmsSection };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Failed to update homepage section.';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
     }
-    addToast('Homepage section updated', 'success');
   };
 
-  const toggleCmsSection = async (id: string) => {
+  const toggleCmsSection = async (id: string): Promise<{ success: boolean; error?: string }> => {
     const section = cmsSections.find((s) => s.id === id);
-    if (!section) return;
-    const updated = cmsSections.map((sec) => (sec.id === id ? { ...sec, enabled: !sec.enabled } : sec));
-    setCmsSections(updated);
-    saveState({ cmsSections: updated });
+    if (!section) return { success: false, error: 'Section not found' };
     try {
-      await fetch(`/api/cms?key=${id}`, {
+      const res = await fetch(`/api/cms?key=${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !section.enabled }),
       });
-    } catch (e) {
-      console.warn('Toggle CMS API sync failed (local state updated):', e);
+      const resp = await res.json().catch(() => ({}));
+      if (!res.ok || !resp.success) {
+        const errMsg = resp?.error || 'Failed to toggle section visibility.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      if (Array.isArray(resp.cmsSections) && resp.cmsSections.length > 0) {
+        setCmsSections(resp.cmsSections);
+        broadcastSync({ cmsSections: resp.cmsSections });
+      } else {
+        setCmsSections((prev) => {
+          const next = prev.map((sec) => (sec.id === id ? { ...sec, enabled: !sec.enabled } : sec));
+          broadcastSync({ cmsSections: next });
+          return next;
+        });
+      }
+      addToast(
+        `${!section.enabled ? 'Enabled' : 'Hidden'} section & synced live`,
+        'info'
+      );
+      return { success: true };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Failed to toggle section visibility.';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
     }
-    addToast('Section visibility toggled', 'info');
   };
 
-  const moveCmsSection = async (id: string, direction: 'up' | 'down') => {
+  const reorderCmsSections = async (
+    orderedIds: string[]
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!orderedIds.length) return { success: false, error: 'Empty section order' };
+
+    // Optimistically apply order while awaiting atomic DB persistence
+    const previous = cmsSections;
+    const orderMap = new Map(orderedIds.map((id, i) => [id, i + 1]));
+    const optimistic = [...cmsSections]
+      .map((s) => ({ ...s, order: orderMap.get(s.id) ?? s.order }))
+      .sort((a, b) => a.order - b.order);
+    setCmsSections(optimistic);
+
+    try {
+      const res = await fetch('/api/cms', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reorder', orderedIds }),
+      });
+      const resp = await res.json().catch(() => ({}));
+      if (!res.ok || !resp.success || !Array.isArray(resp.cmsSections)) {
+        setCmsSections(previous);
+        const errMsg = resp?.error || 'Failed to save new section order.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      setCmsSections(resp.cmsSections);
+      broadcastSync({ cmsSections: resp.cmsSections });
+      addToast('Section order synced live to MongoDB', 'info');
+      return { success: true };
+    } catch (e: any) {
+      setCmsSections(previous);
+      const errMsg = e?.message || 'Failed to rearrange section order.';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const moveCmsSection = async (
+    id: string,
+    direction: 'up' | 'down'
+  ): Promise<{ success: boolean; error?: string }> => {
     const sorted = [...cmsSections].sort((a, b) => a.order - b.order);
     const idx = sorted.findIndex((s) => s.id === id);
-    if (idx < 0) return;
+    if (idx < 0) return { success: false, error: 'Section not found' };
     const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= sorted.length) return;
+    if (targetIdx < 0 || targetIdx >= sorted.length) return { success: false, error: 'Out of bounds' };
 
-    const tempOrder = sorted[idx].order;
-    sorted[idx].order = sorted[targetIdx].order;
-    sorted[targetIdx].order = tempOrder;
+    const reordered = [...sorted];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
 
-    setCmsSections(sorted);
-    saveState({ cmsSections: sorted });
-    try {
-      await Promise.all([
-        fetch(`/api/cms?key=${sorted[idx].id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order: sorted[idx].order }) }),
-        fetch(`/api/cms?key=${sorted[targetIdx].id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order: sorted[targetIdx].order }) }),
-      ]);
-    } catch (e) {
-      console.warn('Move CMS section API sync failed (local state updated):', e);
-    }
-    addToast('Section order rearranged', 'info');
+    return reorderCmsSections(reordered.map((s) => s.id));
   };
 
-  const updatePlatformSettings = (settings: Partial<PlatformSettings>) => {
-    setPlatformSettings((prev) => ({ ...prev, ...settings }));
-    // Intentionally NOT saving to localStorage — persists ONLY to MongoDB
+  const resetCmsSection = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const res = await fetch('/api/cms', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reset', key: id }),
+      });
+      const resp = await res.json().catch(() => ({}));
+      if (!res.ok || !resp.success || !Array.isArray(resp.cmsSections)) {
+        const errMsg = resp?.error || 'Failed to reset section to default.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+      setCmsSections(resp.cmsSections);
+      broadcastSync({ cmsSections: resp.cmsSections });
+      addToast('Section restored to default & synced live', 'info');
+      return { success: true };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Failed to reset section.';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
 
-    fetch('/api/billing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'updatePlatformSettings', platformSettings: settings }),
-    })
-      .then((res) => {
-        if (res.ok) return res.json();
-      })
-      .then((data) => {
+  // --- Platform, Billing, Coupons, Notice Board, Legal Policies ---
+
+  const updatePlatformSettings = async (settings: Partial<PlatformSettings>) => {
+    try {
+      const res = await fetch('/api/billing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'updatePlatformSettings', platformSettings: settings }),
+      });
+      if (res.ok) {
+        const data = await res.json();
         if (data?.platformSettings) {
           setPlatformSettings(data.platformSettings);
+          broadcastSync({ platformSettings: data.platformSettings });
         }
-      })
-      .catch((e) => console.warn('Platform settings DB sync failed:', e));
+      }
+    } catch (e) {
+      console.warn('Platform settings DB sync failed:', e);
+    }
   };
-
-  // --- Billings, Delivery Fees, Coupons & Notice Board Actions ---
 
   const updateDeliveryFees = async (fees: DeliveryFees): Promise<{ success: boolean; error?: string }> => {
     const updatedFees = {
       insideDhaka: Number(fees.insideDhaka) || 0,
       outsideDhaka: Number(fees.outsideDhaka) || 0,
     };
-    setDeliveryFees(updatedFees);
-    saveState({ deliveryFees: updatedFees });
     try {
-      await fetch('/api/billing', {
+      const res = await fetch('/api/billing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'updateDeliveryFees', deliveryFees: updatedFees }),
       });
+      if (!res.ok) {
+        addToast('Failed to save delivery fees.', 'error');
+        return { success: false, error: 'Failed to save delivery fees.' };
+      }
+      setDeliveryFees(updatedFees);
+      broadcastSync({ deliveryFees: updatedFees });
       addToast('Delivery fees updated and synced live!', 'success');
       return { success: true };
     } catch (e: any) {
-      console.warn('Delivery fee API sync notice:', e);
-      addToast('Delivery fees updated locally', 'info');
-      return { success: true };
+      addToast('Failed to save delivery fees.', 'error');
+      return { success: false, error: e?.message };
     }
   };
 
@@ -2258,76 +2655,83 @@ export const StoreProvider: React.FC<{
     };
 
     const updated = [newCoupon, ...coupons];
-    setCoupons(updated);
-    saveState({ coupons: updated });
-
     try {
-      await fetch('/api/billing', {
+      const res = await fetch('/api/billing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'updateCoupons', coupons: updated }),
       });
-    } catch (e) {
-      console.warn('Coupon API sync notice:', e);
+      if (!res.ok) {
+        return { success: false, error: 'Failed to save coupon to database.' };
+      }
+      setCoupons(updated);
+      broadcastSync({ coupons: updated });
+      addToast(`Coupon "${normalizedCode}" created successfully!`, 'success');
+      return { success: true, coupon: newCoupon };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'Failed to save coupon.' };
     }
-    addToast(`Coupon "${normalizedCode}" created successfully!`, 'success');
-    return { success: true, coupon: newCoupon };
   };
 
-  const updateCoupon = async (id: string, data: Partial<Coupon>): Promise<{ success: boolean; error?: string }> => {
-    const updated = coupons.map((c) => (c.id === id ? { ...c, ...data, code: (data.code || c.code).trim().toUpperCase() } : c));
-    setCoupons(updated);
-    saveState({ coupons: updated });
-
+  const updateCoupon = async (
+    id: string,
+    data: Partial<Coupon>
+  ): Promise<{ success: boolean; error?: string }> => {
+    const updated = coupons.map((c) =>
+      c.id === id ? { ...c, ...data, code: (data.code || c.code).trim().toUpperCase() } : c
+    );
     try {
-      await fetch('/api/billing', {
+      const res = await fetch('/api/billing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'updateCoupons', coupons: updated }),
       });
-    } catch (e) {
-      console.warn('Update coupon API sync notice:', e);
+      if (!res.ok) return { success: false, error: 'Failed to update coupon.' };
+      setCoupons(updated);
+      broadcastSync({ coupons: updated });
+      addToast('Coupon updated successfully', 'success');
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message };
     }
-    addToast('Coupon updated successfully', 'success');
-    return { success: true };
   };
 
   const deleteCoupon = async (id: string): Promise<{ success: boolean; error?: string }> => {
     const updated = coupons.filter((c) => c.id !== id);
-    setCoupons(updated);
-    saveState({ coupons: updated });
-
     try {
-      await fetch('/api/billing', {
+      const res = await fetch('/api/billing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'updateCoupons', coupons: updated }),
       });
-    } catch (e) {
-      console.warn('Delete coupon API sync notice:', e);
+      if (!res.ok) return { success: false, error: 'Failed to delete coupon.' };
+      setCoupons(updated);
+      broadcastSync({ coupons: updated });
+      addToast('Coupon removed', 'info');
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message };
     }
-    addToast('Coupon removed', 'info');
-    return { success: true };
   };
 
   const toggleCouponStatus = async (id: string): Promise<{ success: boolean; error?: string }> => {
     const target = coupons.find((c) => c.id === id);
     if (!target) return { success: false, error: 'Coupon not found' };
     const updated = coupons.map((c) => (c.id === id ? { ...c, isActive: !c.isActive } : c));
-    setCoupons(updated);
-    saveState({ coupons: updated });
-
     try {
-      await fetch('/api/billing', {
+      const res = await fetch('/api/billing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'updateCoupons', coupons: updated }),
       });
-    } catch (e) {
-      console.warn('Toggle coupon API sync notice:', e);
+      if (!res.ok) return { success: false, error: 'Failed to toggle coupon.' };
+      setCoupons(updated);
+      broadcastSync({ coupons: updated });
+      addToast(`Coupon ${target.code} is now ${!target.isActive ? 'Active' : 'Disabled'}`, 'info');
+      return { success: true };
+    } catch (e: any) {
+      return { success: false, error: e?.message };
     }
-    addToast(`Coupon ${target.code} is now ${!target.isActive ? 'Active' : 'Disabled'}`, 'info');
-    return { success: true };
   };
 
   const validateCoupon = (
@@ -2350,7 +2754,6 @@ export const StoreProvider: React.FC<{
 
     if (coupon.expiryDate) {
       const exp = new Date(coupon.expiryDate);
-      // Set to end of day
       exp.setHours(23, 59, 59, 999);
       if (Date.now() > exp.getTime()) {
         return { valid: false, discount: 0, error: `Coupon "${clean}" has expired.` };
@@ -2386,61 +2789,87 @@ export const StoreProvider: React.FC<{
     return { valid: true, coupon, discount };
   };
 
-  const updateNoticeBoard = async (notice: Partial<NoticeBoard>): Promise<{ success: boolean; error?: string }> => {
+  const updateNoticeBoard = async (
+    notice: Partial<NoticeBoard>
+  ): Promise<{ success: boolean; error?: string }> => {
+    const nextIsActive =
+      notice.isActive !== undefined ? notice.isActive === true : noticeBoard.isActive === true;
     const updated: NoticeBoard = {
       ...noticeBoard,
       ...notice,
+      isActive: nextIsActive,
       updatedAt: new Date().toISOString(),
     };
-    setNoticeBoard(updated);
-    saveState({ noticeBoard: updated });
-
     try {
-      await fetch('/api/billing', {
+      const res = await fetch('/api/billing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'updateNoticeBoard', noticeBoard: updated }),
       });
-    } catch (e) {
-      console.warn('Notice board API sync notice:', e);
+      const resp = await res.json().catch(() => ({}));
+      if (!res.ok || !resp.success) {
+        addToast(resp?.error || 'Failed to update notice board.', 'error');
+        return { success: false, error: resp?.error || 'Failed to update notice board.' };
+      }
+      const savedNotice: NoticeBoard = {
+        ...DEFAULT_NOTICE_BOARD,
+        ...(resp.noticeBoard || updated),
+        isActive: (resp.noticeBoard ? resp.noticeBoard.isActive : updated.isActive) === true,
+      };
+      setNoticeBoard(savedNotice);
+      broadcastSync({ noticeBoard: savedNotice });
+      addToast(
+        savedNotice.isActive
+          ? 'Notice saved & live broadcast enabled!'
+          : 'Notice saved — live broadcast is disabled.',
+        savedNotice.isActive ? 'success' : 'info'
+      );
+      return { success: true };
+    } catch (e: any) {
+      addToast('Failed to update notice board.', 'error');
+      return { success: false, error: e?.message };
     }
-    addToast('Notice board updated and live broadcast configured!', 'success');
-    return { success: true };
   };
 
-  const updateLegalPolicy = (key: keyof LegalPolicies, data: Partial<PolicyPageContent>) => {
+  const updateLegalPolicy = async (
+    key: keyof LegalPolicies,
+    data: Partial<PolicyPageContent>
+  ): Promise<{ success: boolean; error?: string }> => {
     const updated: LegalPolicies = {
       ...legalPolicies,
       [key]: {
         ...legalPolicies[key],
         ...data,
-        lastUpdated: data.lastUpdated || new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+        lastUpdated:
+          data.lastUpdated ||
+          new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
       },
     };
-    setLegalPolicies(updated);
-    saveState({ legalPolicies: updated });
-    addToast(`Updated ${updated[key].title} successfully`, 'success');
-  };
-
-  // Student Reviews Actions
-  const refreshReviews = async () => {
     try {
-      const res = await fetch('/api/reviews');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.reviews && data.reviews.length > 0) {
-          setReviews(data.reviews);
-          saveState({ reviews: data.reviews });
-        }
+      const res = await fetch('/api/billing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'updateLegalPolicies', legalPolicies: updated }),
+      });
+      const resp = await res.json().catch(() => ({}));
+      if (!res.ok || !resp.success) {
+        const errMsg = resp?.error || 'Failed to save legal policy to database.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
       }
-    } catch (err) {
-      console.warn('Reviews fetch notice:', err);
+      const savedPolicies = resp.legalPolicies || updated;
+      setLegalPolicies(savedPolicies);
+      broadcastSync({ legalPolicies: savedPolicies });
+      addToast(`Saved & synced "${savedPolicies[key]?.title || updated[key].title}"`, 'success');
+      return { success: true };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Failed to save legal policy.';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
     }
   };
 
-  useEffect(() => {
-    refreshReviews();
-  }, []);
+  // --- Student Reviews ---
 
   const submitReview = async (
     reviewData: Partial<StudentReview>
@@ -2452,53 +2881,51 @@ export const StoreProvider: React.FC<{
         body: JSON.stringify(reviewData),
       });
       const data = await res.json();
-      if (data.success && data.review) {
-        const savedRev: StudentReview = data.review;
-        const exists = reviews.some((r) => r.id === savedRev.id || r.studentEmail === savedRev.studentEmail);
-        const updated = exists
-          ? reviews.map((r) => (r.id === savedRev.id || r.studentEmail === savedRev.studentEmail ? savedRev : r))
-          : [savedRev, ...reviews];
-        setReviews(updated);
-        saveState({ reviews: updated });
-        addToast('Review submitted successfully! Thank you for your feedback! ⭐', 'success');
-        return { success: true, review: savedRev };
+      if (!res.ok || !data.success || !data.review) {
+        return { success: false, error: data?.error || 'Failed to submit review.' };
       }
-      return { success: false, error: data.error || 'Failed to submit review.' };
+
+      const savedRev: StudentReview = data.review;
+      setReviews((prev) => {
+        const exists = prev.some(
+          (r) => r.id === savedRev.id || r.studentEmail === savedRev.studentEmail
+        );
+        const next = exists
+          ? prev.map((r) =>
+              r.id === savedRev.id || r.studentEmail === savedRev.studentEmail ? savedRev : r
+            )
+          : [savedRev, ...prev];
+        broadcastSync({ reviews: next });
+        return next;
+      });
+      addToast('Review submitted successfully! Thank you for your feedback! ⭐', 'success');
+      return { success: true, review: savedRev };
     } catch (e: any) {
-      const fallbackRev: StudentReview = {
-        id: `rev-${Date.now()}`,
-        studentId: reviewData.studentId,
-        studentEmail: reviewData.studentEmail || currentUser?.email || 'student@guitart.com',
-        name: reviewData.name || currentUser?.fullName || 'Student',
-        level: reviewData.level || (currentUser?.level ? `${currentUser.level} Student` : 'Student'),
-        avatar: reviewData.avatar || currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
-        rating: reviewData.rating || 5,
-        comment: reviewData.comment || '',
-        status: 'Approved',
-        createdAt: new Date().toISOString(),
-      };
-      const exists = reviews.some((r) => r.studentEmail === fallbackRev.studentEmail);
-      const updated = exists
-        ? reviews.map((r) => (r.studentEmail === fallbackRev.studentEmail ? fallbackRev : r))
-        : [fallbackRev, ...reviews];
-      setReviews(updated);
-      saveState({ reviews: updated });
-      addToast('Review saved! Thank you for sharing your experience! ⭐', 'success');
-      return { success: true, review: fallbackRev };
+      return { success: false, error: e?.message || 'Failed to submit review.' };
     }
   };
 
   const deleteReview = async (id: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      await fetch(`/api/reviews/${id}`, { method: 'DELETE' });
-    } catch (e) {
-      console.warn('API review delete notice:', e);
+      const res = await fetch(`/api/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        const err = data?.error || 'Failed to delete review.';
+        addToast(err, 'error');
+        return { success: false, error: err };
+      }
+      setReviews((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        broadcastSync({ reviews: next });
+        return next;
+      });
+      addToast('Review removed.', 'info');
+      return { success: true };
+    } catch (e: any) {
+      const err = e?.message || 'Failed to delete review.';
+      addToast(err, 'error');
+      return { success: false, error: err };
     }
-    const updated = reviews.filter((r) => r.id !== id);
-    setReviews(updated);
-    saveState({ reviews: updated });
-    addToast('Review removed.', 'info');
-    return { success: true };
   };
 
   return (
@@ -2508,6 +2935,7 @@ export const StoreProvider: React.FC<{
         activeRole,
         adminName,
         isAuthLoading,
+        isDataLoading,
         users,
         lessons,
         lessonAccess,
@@ -2531,8 +2959,6 @@ export const StoreProvider: React.FC<{
         toasts,
         addToast,
         removeToast,
-        switchUserRole,
-        selectStudentUser,
         login,
         loginWithGoogle,
         loginWithApple,
@@ -2546,6 +2972,13 @@ export const StoreProvider: React.FC<{
         completePasswordReset,
         refreshCurrentUser,
         refreshUsers,
+        refreshLessons,
+        refreshLessonAccess,
+        refreshLessonProgress,
+        refreshAttendance,
+        refreshCms,
+        refreshBilling,
+        refreshAllData,
         setUsers,
         updateProfile,
         updateUserPassword,
@@ -2561,6 +2994,7 @@ export const StoreProvider: React.FC<{
         updateLesson,
         deleteLesson,
         recordAttendance,
+        deleteAttendance,
         addToCart,
         removeFromCart,
         updateCartQuantity,
@@ -2575,6 +3009,8 @@ export const StoreProvider: React.FC<{
         updateCmsSection,
         toggleCmsSection,
         moveCmsSection,
+        reorderCmsSections,
+        resetCmsSection,
         updatePlatformSettings,
         updateDeliveryFees,
         createCoupon,

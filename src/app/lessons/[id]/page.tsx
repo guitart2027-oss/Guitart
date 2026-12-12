@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { ProfileCompletionGate } from '@/components/shared/ProfileCompletionGate';
 import {
   Play,
   Pause,
@@ -17,11 +18,15 @@ import {
   Clock,
   ArrowRight,
   BookOpen,
+  Lock,
+  Loader2,
 } from 'lucide-react';
 import {
   formatYouTubeEmbedUrl,
   formatGoogleDriveAudioUrl,
   formatGoogleDriveDownloadUrl,
+  getStudentProfileCompletion,
+  isLessonUnlockedForStudent,
 } from '@/lib/utils';
 
 export default function PublicLessonDetailPage() {
@@ -29,7 +34,7 @@ export default function PublicLessonDetailPage() {
   const router = useRouter();
   const lessonId = params.id as string;
 
-  const { lessons, currentUser, adminName } = useStore();
+  const { lessons, users, lessonAccess, currentUser, adminName, isDataLoading } = useStore();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -37,6 +42,9 @@ export default function PublicLessonDetailPage() {
   }, []);
 
   const lesson = lessons.find((l) => l.id === lessonId);
+  const profileCompletion = mounted
+    ? getStudentProfileCompletion(currentUser, users)
+    : { isComplete: true, missingFields: [] };
 
   // Audio Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -68,6 +76,29 @@ export default function PublicLessonDetailPage() {
     }
   };
 
+  // Hard gate: logged-in students with incomplete profile cannot view any lessons via public URL either
+  if (mounted && currentUser?.role === 'student' && !profileCompletion.isComplete) {
+    return (
+      <div className="min-h-[75vh] bg-zinc-950 flex items-center justify-center px-4 pt-28 pb-16">
+        <ProfileCompletionGate
+          missingFields={profileCompletion.missingFields}
+          profileHref={
+            currentUser.status === 'Active' ? '/student/profile?complete=1' : '/waiting-approval'
+          }
+        />
+      </div>
+    );
+  }
+
+  if (isDataLoading && !lesson) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-8 text-center space-y-3 pt-28">
+        <Loader2 className="w-6 h-6 animate-spin text-amber-400" />
+        <p className="text-xs text-zinc-400 font-mono">Loading lesson...</p>
+      </div>
+    );
+  }
+
   if (!lesson) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center p-8 text-center space-y-4 pt-28">
@@ -79,6 +110,55 @@ export default function PublicLessonDetailPage() {
         >
           Return to Homepage
         </Link>
+      </div>
+    );
+  }
+
+  const canViewLesson =
+    Boolean(lesson.isPublic) ||
+    currentUser?.role === 'admin' ||
+    isLessonUnlockedForStudent(lesson, currentUser, users, lessonAccess);
+
+  if (!canViewLesson) {
+    return (
+      <div className="min-h-[75vh] flex flex-col items-center justify-center p-8 text-center space-y-6 pt-28">
+        <div className="max-w-lg w-full p-8 rounded-3xl bg-zinc-900 border border-rose-500/30 space-y-5 shadow-2xl">
+          <div className="w-16 h-16 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+            <Lock className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <span className="text-xs font-mono text-rose-400 font-bold uppercase tracking-wider">
+              Permission Required
+            </span>
+            <h2 className="text-2xl font-bold text-white">Private Academy Lesson</h2>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              This curriculum lesson is not publicly published. Sign in with an approved student account that has been granted access by {adminName}.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            {!currentUser ? (
+              <Link
+                href="/login"
+                className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs rounded-xl transition"
+              >
+                Sign In to Access
+              </Link>
+            ) : (
+              <Link
+                href="/student/lessons"
+                className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs rounded-xl transition"
+              >
+                Go to My Lessons
+              </Link>
+            )}
+            <Link
+              href="/"
+              className="px-5 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-xs rounded-xl transition"
+            >
+              Return to Homepage
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
@@ -106,7 +186,13 @@ export default function PublicLessonDetailPage() {
             <StatusBadge status={lesson.level} />
             <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Publicly Unlocked</span>
+              <span>
+                {lesson.isPublic
+                  ? 'Publicly Unlocked'
+                  : currentUser?.role === 'admin'
+                  ? 'Admin Preview'
+                  : 'Unlocked Access'}
+              </span>
             </span>
             <span className="text-xs font-mono text-zinc-500 flex items-center gap-1 ml-auto">
               <Clock className="w-3.5 h-3.5 text-amber-400" /> {lesson.durationMinutes} Minutes

@@ -2,7 +2,38 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import { connectToDatabase } from '@/lib/mongodb';
 import LessonModel from '@/models/Lesson';
-import { MOCK_LESSONS } from '@/lib/mockData';
+import LessonAccessModel from '@/models/LessonAccess';
+import LessonProgressModel from '@/models/LessonProgress';
+
+export const dynamic = 'force-dynamic';
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
+function serializeLesson(l: any) {
+  return {
+    id: l._id.toString(),
+    title: l.title || '',
+    description: l.description || '',
+    level: l.level || 'Beginner',
+    lessonNumber: Number(l.lessonNumber) || 1,
+    videoUrl: l.videoUrl || '',
+    audioUrl: l.audioUrl || '',
+    tabFileUrl: l.tabFileUrl || '',
+    tabPreviewText: l.tabPreviewText || '',
+    thumbnail: l.thumbnail || '',
+    durationMinutes: Number(l.durationMinutes) || 30,
+    instructorNotes: l.instructorNotes || '',
+    isPublic: !!l.isPublic,
+    createdAt:
+      l.createdAt instanceof Date
+        ? l.createdAt.toISOString().split('T')[0]
+        : String(l.createdAt || new Date().toISOString().split('T')[0]),
+  };
+}
 
 // GET /api/lessons/[id]
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -10,47 +41,33 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     await connectToDatabase();
     const { id } = await params;
 
-    let lesson = null;
-    if (mongoose.Types.ObjectId.isValid(id)) {
-      lesson = await LessonModel.findById(id).lean();
-    }
-    if (!lesson) {
-      const numMatch = id.match(/lsn-(\d+)/i);
-      if (numMatch) {
-        lesson = await LessonModel.findOne({ lessonNumber: Number(numMatch[1]) }).lean();
-      }
-    }
-    if (!lesson) {
-      const mockLesson = MOCK_LESSONS.find((l) => l.id === id);
-      if (mockLesson) {
-        return NextResponse.json({ success: true, lesson: mockLesson });
-      }
-      return NextResponse.json({ error: 'Lesson not found' }, { status: 404 });
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid lesson ID' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    return NextResponse.json({
-      success: true,
-      lesson: {
-        id: (lesson as any)._id?.toString() || id,
-        title: (lesson as any).title,
-        description: (lesson as any).description,
-        level: (lesson as any).level,
-        lessonNumber: (lesson as any).lessonNumber,
-        videoUrl: (lesson as any).videoUrl,
-        audioUrl: (lesson as any).audioUrl,
-        tabFileUrl: (lesson as any).tabFileUrl,
-        tabPreviewText: (lesson as any).tabPreviewText,
-        thumbnail: (lesson as any).thumbnail,
-        durationMinutes: (lesson as any).durationMinutes,
-        instructorNotes: (lesson as any).instructorNotes,
-        isPublic: !!(lesson as any).isPublic,
-        createdAt: (lesson as any).createdAt instanceof Date
-          ? (lesson as any).createdAt.toISOString().split('T')[0]
-          : String((lesson as any).createdAt || new Date().toISOString().split('T')[0]),
+    const lesson = await LessonModel.findById(id).lean();
+    if (!lesson) {
+      return NextResponse.json(
+        { success: false, error: 'Lesson not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        lesson: serializeLesson(lesson),
       },
-    });
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    return NextResponse.json({ error: error?.message || 'Failed to fetch lesson' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to fetch lesson' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }
 
@@ -61,40 +78,51 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const body = await req.json();
 
-    let lesson: any = null;
-
-    // 1. Try finding by MongoDB ObjectId
-    if (mongoose.Types.ObjectId.isValid(id)) {
-      lesson = await LessonModel.findByIdAndUpdate(id, body, { returnDocument: 'after', runValidators: true }).lean();
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid lesson ID' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    // 2. If mock ID like 'lsn-01' or lessonNumber provided, upsert into MongoDB
+    const updateData: Record<string, unknown> = {};
+    if (body.title !== undefined) updateData.title = String(body.title).trim();
+    if (body.description !== undefined) updateData.description = String(body.description).trim();
+    if (body.level !== undefined) updateData.level = body.level;
+    if (body.lessonNumber !== undefined) updateData.lessonNumber = Number(body.lessonNumber);
+    if (body.videoUrl !== undefined) updateData.videoUrl = String(body.videoUrl || '').trim();
+    if (body.audioUrl !== undefined) updateData.audioUrl = String(body.audioUrl || '').trim();
+    if (body.tabFileUrl !== undefined) updateData.tabFileUrl = String(body.tabFileUrl || '').trim();
+    if (body.tabPreviewText !== undefined) updateData.tabPreviewText = String(body.tabPreviewText || '').trim();
+    if (body.thumbnail !== undefined) updateData.thumbnail = String(body.thumbnail || '').trim();
+    if (body.durationMinutes !== undefined) updateData.durationMinutes = Number(body.durationMinutes) || 30;
+    if (body.instructorNotes !== undefined) updateData.instructorNotes = String(body.instructorNotes || '').trim();
+    if (body.isPublic !== undefined) updateData.isPublic = !!body.isPublic;
+
+    const lesson = await LessonModel.findByIdAndUpdate(id, { $set: updateData }, {
+      returnDocument: 'after',
+      runValidators: true,
+    }).lean();
+
     if (!lesson) {
-      const numMatch = id.match(/lsn-(\d+)/i);
-      const targetLessonNumber = body.lessonNumber || (numMatch ? Number(numMatch[1]) : undefined);
-
-      if (targetLessonNumber !== undefined) {
-        lesson = await LessonModel.findOneAndUpdate(
-          { lessonNumber: targetLessonNumber },
-          body,
-          { upsert: true, returnDocument: 'after', runValidators: true }
-        ).lean();
-      } else {
-        lesson = await LessonModel.create(body);
-      }
+      return NextResponse.json(
+        { success: false, error: 'Lesson not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    if (!lesson) return NextResponse.json({ error: 'Lesson not found' }, { status: 404 });
-
-    return NextResponse.json({
-      success: true,
-      lesson: {
-        id: lesson._id?.toString() || id,
-        ...lesson,
+    return NextResponse.json(
+      {
+        success: true,
+        lesson: serializeLesson(lesson),
       },
-    });
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    return NextResponse.json({ error: error?.message || 'Failed to update lesson' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to update lesson' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }
 
@@ -104,19 +132,35 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await connectToDatabase();
     const { id } = await params;
 
-    let lesson = null;
-    if (mongoose.Types.ObjectId.isValid(id)) {
-      lesson = await LessonModel.findByIdAndDelete(id);
-    }
-    if (!lesson) {
-      const numMatch = id.match(/lsn-(\d+)/i);
-      if (numMatch) {
-        lesson = await LessonModel.findOneAndDelete({ lessonNumber: Number(numMatch[1]) });
-      }
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, error: 'Invalid lesson ID' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
     }
 
-    return NextResponse.json({ success: true, message: 'Lesson deleted' });
+    const deleted = await LessonModel.findByIdAndDelete(id);
+    if (!deleted) {
+      return NextResponse.json(
+        { success: false, error: 'Lesson not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    // Clean up orphaned access permissions and student progress for this lesson
+    await Promise.all([
+      LessonAccessModel.deleteMany({ lessonId: id }),
+      LessonProgressModel.deleteMany({ lessonId: id }),
+    ]);
+
+    return NextResponse.json(
+      { success: true, message: 'Lesson deleted' },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (error: any) {
-    return NextResponse.json({ error: error?.message || 'Failed to delete lesson' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: error?.message || 'Failed to delete lesson' },
+      { status: 500, headers: NO_CACHE_HEADERS }
+    );
   }
 }

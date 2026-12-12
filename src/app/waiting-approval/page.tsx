@@ -5,6 +5,13 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { BrandIcon } from '@/components/shared/BrandLogo';
+import { StudentLevel } from '@/lib/types';
+import {
+  getStudentProfileCompletion,
+  isStudentProfileComplete,
+  isValidMobile,
+  cleanMobileNumber,
+} from '@/lib/utils';
 import {
   Music,
   Clock,
@@ -29,12 +36,49 @@ function WaitingApprovalContent() {
   const searchParams = useSearchParams();
   const explicitStatus = searchParams.get('status');
 
-  const { currentUser, refreshCurrentUser, logout, activeRole, addToast, isAuthLoading, adminName } = useStore();
+  const {
+    currentUser,
+    users,
+    refreshCurrentUser,
+    updateProfile,
+    logout,
+    activeRole,
+    addToast,
+    isAuthLoading,
+    adminName,
+  } = useStore();
   const [isChecking, setIsChecking] = useState(false);
   const [checkCount, setCheckCount] = useState(0);
   const [justApproved, setJustApproved] = useState(false);
 
-  // If user is already active or admin, immediately redirect to dashboard
+  // Inline Profile Completion form for Google signups missing required info
+  const [profileFullName, setProfileFullName] = useState('');
+  const [profileMobile, setProfileMobile] = useState('');
+  const [profileDob, setProfileDob] = useState('');
+  const [profileLevel, setProfileLevel] = useState<StudentLevel | ''>('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSavedMsg, setProfileSavedMsg] = useState('');
+
+  const canSelectInitialLevel = currentUser?.role === 'student' && !currentUser?.levelLocked;
+
+  useEffect(() => {
+    if (currentUser) {
+      setProfileFullName((prev) => prev || currentUser.fullName || '');
+      setProfileMobile((prev) => prev || currentUser.mobile || '');
+      setProfileDob((prev) => prev || currentUser.dateOfBirth || '');
+      if (currentUser.level) {
+        setProfileLevel((prev) => prev || currentUser.level || '');
+      }
+    }
+  }, [currentUser]);
+
+  const profileCompletion = getStudentProfileCompletion(currentUser, users);
+
+  const getApprovedDestination = (userObj: typeof currentUser) =>
+    isStudentProfileComplete(userObj, users) ? '/student/dashboard' : '/student/profile?complete=1';
+
+  // If user is already active or admin, immediately redirect to appropriate destination
   useEffect(() => {
     if (!isAuthLoading) {
       if (!currentUser) {
@@ -42,10 +86,10 @@ function WaitingApprovalContent() {
       } else if (activeRole === 'admin' || currentUser.role === 'admin') {
         router.replace('/admin/dashboard');
       } else if (currentUser.status === 'Active') {
-        router.replace('/student/dashboard');
+        router.replace(getApprovedDestination(currentUser));
       }
     }
-  }, [currentUser, activeRole, isAuthLoading, router]);
+  }, [currentUser, activeRole, isAuthLoading, router, users]);
 
   // Periodic automatic status check every 5 seconds
   useEffect(() => {
@@ -58,9 +102,9 @@ function WaitingApprovalContent() {
         const freshUser = await refreshCurrentUser();
         if (freshUser?.status === 'Active') {
           setJustApproved(true);
-          addToast('🎉 Your account has been approved! Redirecting to dashboard...', 'success');
+          addToast('🎉 Your account has been approved! Redirecting...', 'success');
           setTimeout(() => {
-            router.replace('/student/dashboard');
+            router.replace(getApprovedDestination(freshUser));
           }, 1200);
         }
       } catch (e) {
@@ -69,7 +113,54 @@ function WaitingApprovalContent() {
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [justApproved, currentUser?.status, refreshCurrentUser, router, addToast]);
+  }, [justApproved, currentUser?.status, refreshCurrentUser, router, addToast, users]);
+
+  const handleCompletePendingProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError('');
+    setProfileSavedMsg('');
+
+    const trimmedName = profileFullName.trim();
+    const cleanedMobile = cleanMobileNumber(profileMobile);
+    const trimmedDob = profileDob.trim();
+
+    if (trimmedName.length < 2) {
+      setProfileError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (!isValidMobile(cleanedMobile)) {
+      setProfileError('Please enter a valid 11-digit mobile number (e.g. 01712345678).');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDob)) {
+      setProfileError('Please enter your Date of Birth.');
+      return;
+    }
+    if (canSelectInitialLevel && !profileLevel) {
+      setProfileError('Please select your starting Guitar Skill Level.');
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const res = await updateProfile({
+        fullName: trimmedName,
+        mobile: cleanedMobile,
+        dateOfBirth: trimmedDob,
+        ...(canSelectInitialLevel && profileLevel ? { level: profileLevel } : {}),
+      });
+      if (res.success) {
+        setProfileMobile(cleanedMobile);
+        setProfileSavedMsg('Profile information saved! Once approved by admin, you can start lessons right away.');
+      } else {
+        setProfileError(res.error || 'Could not save profile information.');
+      }
+    } catch (err: any) {
+      setProfileError(err?.message || 'Error saving profile.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   const handleCheckStatus = async () => {
     setIsChecking(true);
@@ -81,7 +172,7 @@ function WaitingApprovalContent() {
         setJustApproved(true);
         addToast('🎉 Your account has been approved! Launching student portal...', 'success');
         setTimeout(() => {
-          router.replace('/student/dashboard');
+          router.replace(getApprovedDestination(freshUser));
         }, 1000);
       }
     } catch (err) {
@@ -98,7 +189,12 @@ function WaitingApprovalContent() {
     router.push('/login');
   };
 
-  const isRejected = explicitStatus === 'rejected' || currentUser?.status === 'Rejected';
+  const isRejected =
+    explicitStatus === 'rejected' ||
+    explicitStatus === 'inactive' ||
+    currentUser?.status === 'Rejected' ||
+    currentUser?.status === 'Inactive';
+  const isInactive = explicitStatus === 'inactive' || currentUser?.status === 'Inactive';
   const isApproved = justApproved || currentUser?.status === 'Active';
 
   return (
@@ -144,10 +240,10 @@ function WaitingApprovalContent() {
             </div>
 
             <button
-              onClick={() => router.push('/student/dashboard')}
+              onClick={() => router.push(getApprovedDestination(currentUser))}
               className="w-full py-4 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-black text-sm sm:text-base transition shadow-xl shadow-amber-950/60 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>Launch Student Portal</span>
+              <span>{profileCompletion.isComplete ? 'Launch Student Portal' : 'Complete Profile to Start Lessons'}</span>
               <ArrowRight className="w-5 h-5" />
             </button>
           </div>
@@ -163,10 +259,12 @@ function WaitingApprovalContent() {
                 Enrollment Update
               </span>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-                Application Not Approved
+                {isInactive ? 'Account Currently Inactive' : 'Application Not Approved'}
               </h1>
               <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto">
-                We are unable to approve your enrollment application at this time. For enquiries regarding academy batches or eligibility, please reach out to our team.
+                {isInactive
+                  ? 'Your student account is currently marked as Inactive by academy administration. Please contact the academy team to reactivate your access.'
+                  : 'We are unable to approve your enrollment application at this time. For enquiries regarding academy batches or eligibility, please reach out to our team.'}
               </p>
             </div>
 
@@ -238,7 +336,7 @@ function WaitingApprovalContent() {
                   <span className="text-[10px] font-mono text-zinc-500 uppercase">Selected Guitar Level</span>
                   <p className="font-bold text-amber-400 flex items-center gap-1.5">
                     <Award className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{currentUser?.level || 'Beginner'} Level</span>
+                    <span>{currentUser?.level ? `${currentUser.level} Level` : 'Not selected yet'}</span>
                   </p>
                 </div>
 
@@ -246,11 +344,121 @@ function WaitingApprovalContent() {
                   <span className="text-[10px] font-mono text-zinc-500 uppercase">Mobile Contact</span>
                   <p className="font-mono text-zinc-300 flex items-center gap-1.5">
                     <Phone className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{currentUser?.mobile || 'Verified Mobile'}</span>
+                    <span className={!currentUser?.mobile ? 'text-amber-400' : ''}>
+                      {currentUser?.mobile || 'Not provided yet'}
+                    </span>
                   </p>
                 </div>
               </div>
             </div>
+
+            {/* Inline Required Profile Completion Form (for Google Signups missing details) */}
+            {!profileCompletion.isComplete && (
+              <form
+                onSubmit={handleCompletePendingProfile}
+                className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/40 space-y-4 shadow-lg"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <h3 className="text-xs font-bold text-white uppercase font-mono tracking-wider">
+                      Complete Required Profile Info
+                    </h3>
+                    <p className="text-[11px] text-zinc-300 leading-relaxed">
+                      Missing: <strong className="text-amber-300">{profileCompletion.missingFields.join(', ')}</strong>. You must complete this before viewing or starting any lessons.
+                    </p>
+                  </div>
+                </div>
+
+                {profileError && (
+                  <p className="text-[11px] text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-xl px-3 py-2">
+                    {profileError}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                      Full Name <span className="text-amber-400">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={profileFullName}
+                      onChange={(e) => setProfileFullName(e.target.value)}
+                      required
+                      placeholder="Your full name"
+                      className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-xs focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                      11-Digit Mobile <span className="text-amber-400">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      value={profileMobile}
+                      onChange={(e) => setProfileMobile(e.target.value)}
+                      required
+                      placeholder="01712345678"
+                      className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white font-mono text-xs focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                      Date of Birth <span className="text-amber-400">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={profileDob}
+                      onChange={(e) => setProfileDob(e.target.value)}
+                      required
+                      className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-xs focus:outline-none focus:border-amber-500 [color-scheme:dark]"
+                    />
+                  </div>
+
+                  {canSelectInitialLevel && (
+                    <div className="sm:col-span-2 space-y-1">
+                      <label className="text-[10px] font-mono font-bold text-zinc-300 uppercase">
+                        Guitar Skill Level (1st-Time Selection) <span className="text-amber-400">*</span>
+                      </label>
+                      <select
+                        value={profileLevel}
+                        onChange={(e) => setProfileLevel(e.target.value as StudentLevel)}
+                        required
+                        className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-700 text-white text-xs focus:outline-none focus:border-amber-500 [color-scheme:dark]"
+                      >
+                        <option value="" disabled>
+                          Choose your starting guitar skill level...
+                        </option>
+                        <option value="Beginner">Beginner (Open Chords / Basic Picking)</option>
+                        <option value="Intermediate">Intermediate (CAGED / Pentatonic)</option>
+                        <option value="Advanced">Advanced (Sweep / Legato / Lead Solos)</option>
+                      </select>
+                      <p className="text-[10px] text-zinc-400">
+                        You can set your skill level once here; afterwards only the academy admin can update it.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs transition cursor-pointer disabled:opacity-60"
+                >
+                  {isSavingProfile ? 'Saving Profile Info...' : 'Save Required Profile Info'}
+                </button>
+              </form>
+            )}
+
+            {profileSavedMsg && (
+              <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>{profileSavedMsg}</span>
+              </div>
+            )}
 
             {/* 3-Step Visual Progress Stepper */}
             <div className="space-y-2.5 p-4 rounded-2xl bg-zinc-950/50 border border-zinc-800/80">

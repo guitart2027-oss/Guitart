@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { EmptyState } from '@/components/shared/EmptyState';
+import { ProductImage } from '@/components/shared/SafeMedia';
 import { formatCurrency } from '@/lib/utils';
 import { ShoppingBag, Trash2, Plus, Minus, ArrowRight, ArrowLeft } from 'lucide-react';
 
@@ -77,11 +78,9 @@ export default function PublicCartPage() {
               {cart.map((item) => (
                 <div key={item.product.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
-                    <img
-                      src={item.product.images[0]}
-                      alt={item.product.name}
-                      className="w-16 h-16 rounded-xl object-cover bg-zinc-950 border border-zinc-800 shrink-0"
-                    />
+                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-zinc-950 border border-zinc-800 shrink-0">
+                      <ProductImage src={item.product.images?.[0]} alt={item.product.name} compact />
+                    </div>
                     <div>
                       <h4 className="text-sm font-bold text-white">{item.product.name}</h4>
                       <p className="text-xs font-mono text-amber-400 mt-0.5">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
@@ -21,14 +21,43 @@ import {
   Trash2,
 } from 'lucide-react';
 import { StudentReviewModal } from '@/components/shared/StudentReviewModal';
+import { LessonThumbnail } from '@/components/shared/SafeMedia';
+import { ProfileCompletionGate } from '@/components/shared/ProfileCompletionGate';
 
-import { isLessonUnlockedForStudent } from '@/lib/utils';
+import {
+  isLessonUnlockedForStudent,
+  getStudentIdentifiers,
+  getStudentProfileCompletion,
+} from '@/lib/utils';
 
 export default function StudentDashboardPage() {
-  const { currentUser, users, lessons, lessonAccess, lessonProgress, attendance, reviews, deleteReview, adminName } = useStore();
+  const {
+    currentUser,
+    users,
+    lessons,
+    lessonAccess,
+    lessonProgress,
+    attendance,
+    reviews,
+    deleteReview,
+    adminName,
+    refreshLessons,
+    refreshLessonAccess,
+    refreshLessonProgress,
+    refreshAttendance,
+  } = useStore();
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
-  const studentId = currentUser?.id || '';
+  useEffect(() => {
+    refreshLessons();
+    refreshLessonAccess();
+    refreshLessonProgress();
+    refreshAttendance();
+  }, [refreshLessons, refreshLessonAccess, refreshLessonProgress, refreshAttendance]);
+
+  const studentIdentifiers = getStudentIdentifiers(currentUser, users);
+  const profileCompletion = getStudentProfileCompletion(currentUser, users);
+  const isProfileComplete = profileCompletion.isComplete;
 
   const studentInRoster = currentUser
     ? users.find(
@@ -37,7 +66,7 @@ export default function StudentDashboardPage() {
           (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
       )
     : null;
-  const currentSkillLevel = studentInRoster?.level || currentUser?.level || 'Beginner';
+  const currentSkillLevel = studentInRoster?.level || currentUser?.level || '';
 
   // Check if this student already gave a review
   const myReview = reviews.find(
@@ -57,7 +86,7 @@ export default function StudentDashboardPage() {
 
   // Completed lessons strictly among unlocked modules
   const completedList = unlockedLessons.filter((l) => {
-    const lp = lessonProgress.find((p) => p.studentId === studentId && p.lessonId === l.id);
+    const lp = lessonProgress.find((p) => studentIdentifiers.includes(p.studentId) && p.lessonId === l.id);
     return lp?.status === 'Completed';
   });
   const completedCount = completedList.length;
@@ -66,10 +95,10 @@ export default function StudentDashboardPage() {
   const progressPercentage = unlockedCount > 0 ? Math.round((completedCount / unlockedCount) * 100) : 0;
 
   // Attendance stats for student
-  const studentAtt = attendance.filter((a) => a.studentId === studentId);
-  const totalAttSessions = studentAtt.length || 1;
+  const studentAtt = attendance.filter((a) => studentIdentifiers.includes(a.studentId));
+  const totalAttSessions = studentAtt.length;
   const presentCount = studentAtt.filter((a) => a.status === 'Present' || a.status === 'Late').length;
-  const attendanceRate = Math.round((presentCount / totalAttSessions) * 100) || 100;
+  const attendanceRate = totalAttSessions > 0 ? Math.round((presentCount / totalAttSessions) * 100) : 0;
 
   // Recent unlocked lessons
   const recentLessons = unlockedLessons;
@@ -87,7 +116,9 @@ export default function StudentDashboardPage() {
           <div className="space-y-3 max-w-xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-mono font-bold">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Current Status: {currentSkillLevel} Level Student</span>
+              <span>
+                {currentSkillLevel ? `Current Status: ${currentSkillLevel} Level Student` : 'Complete Profile to Set Skill Level'}
+              </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
               Ready to Practice Your Alternate Picking & Phrasing?
@@ -100,11 +131,11 @@ export default function StudentDashboardPage() {
           </div>
 
           <Link
-            href="/student/lessons"
+            href={isProfileComplete ? '/student/lessons' : '/student/profile?complete=1'}
             className="px-6 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-sm transition shadow-lg shadow-amber-950/60 flex items-center gap-2 shrink-0"
           >
             <Play className="w-4 h-4 fill-current" />
-            <span>Resume Next Lesson</span>
+            <span>{isProfileComplete ? 'Resume Next Lesson' : 'Complete Profile First'}</span>
           </Link>
         </div>
 
@@ -183,10 +214,21 @@ export default function StudentDashboardPage() {
             </Link>
           </div>
 
+          {!isProfileComplete ? (
+            <ProfileCompletionGate compact missingFields={profileCompletion.missingFields} />
+          ) : recentLessons.length === 0 ? (
+            <div className="p-10 rounded-2xl bg-zinc-900 border border-zinc-800 text-center space-y-2">
+              <BookOpen className="w-8 h-8 text-amber-400/60 mx-auto" />
+              <p className="text-sm font-bold text-white">No Unlocked Lessons Yet</p>
+              <p className="text-xs text-zinc-400">
+                Once {adminName} unlocks curriculum lessons for your profile, they will appear here automatically.
+              </p>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {recentLessons.map((lesson) => {
               const prog = lessonProgress.find(
-                (lp) => lp.studentId === studentId && lp.lessonId === lesson.id
+                (lp) => studentIdentifiers.includes(lp.studentId) && lp.lessonId === lesson.id
               );
               const lessonStatus = prog?.status || 'Unlocked';
 
@@ -201,10 +243,11 @@ export default function StudentDashboardPage() {
                       <StatusBadge status={lessonStatus} />
                     </div>
 
-                    <div className="aspect-video rounded-xl overflow-hidden relative">
-                      <img
-                        src={lesson.thumbnail}
-                        alt={lesson.title}
+                    <div className="aspect-video rounded-xl overflow-hidden relative bg-zinc-950">
+                      <LessonThumbnail
+                        thumbnail={lesson.thumbnail}
+                        videoUrl={lesson.videoUrl}
+                        title={lesson.title}
                         className="w-full h-full object-cover"
                       />
                       <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
@@ -237,6 +280,7 @@ export default function StudentDashboardPage() {
               );
             })}
           </div>
+          )}
         </div>
 
         {/* Student Review & Feedback Section */}

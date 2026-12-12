@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Guitart Guitar School Logo">
+  <defs>
+    <!-- Deep obsidian stage backdrop -->
+    <radialGradient id="bgGrad" cx="50%" cy="22%" r="78%">
+      <stop offset="0%" stop-color="#27211a" />
+      <stop offset="48%" stop-color="#121215" />
+      <stop offset="100%" stop-color="#09090b" />
+    </radialGradient>
+
+    <!-- Brushed gold rim gradient -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="45%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#92400e" />
+    </linearGradient>
+
+    <!-- Metallic golden guitar pick gradient -->
+    <linearGradient id="pickGrad" x1="18%" y1="5%" x2="82%" y2="95%">
+      <stop offset="0%" stop-color="#fef3c7" />
+      <stop offset="28%" stop-color="#fbbf24" />
+      <stop offset="68%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#c2410c" />
+    </linearGradient>
+
+    <!-- Bright string gradient in userSpaceOnUse so vertical lines render crisply -->
+    <linearGradient id="stringGrad" gradientUnits="userSpaceOnUse" x1="256" y1="110" x2="256" y2="384">
+      <stop offset="0%" stop-color="#fef9c3" />
+      <stop offset="60%" stop-color="#fde68a" />
+      <stop offset="100%" stop-color="#fbbf24" />
+    </linearGradient>
+
+    <!-- Subtle ambient spotlight -->
+    <radialGradient id="spotGlow" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+    </radialGradient>
+
+    <filter id="pickShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.65" />
+    </filter>
+  </defs>
+
+  <!-- Squircle Obsidian Crest -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bgGrad)" stroke="url(#rimGrad)" stroke-width="10" />
+
+  <!-- Ambient warm gold aura behind guitar pick -->
+  <circle cx="256" cy="248" r="196" fill="url(#spotGlow)" />
+
+  <!-- Subtle Acoustic Soundwave Resonance Arcs -->
+  <g fill="none" stroke="#f59e0b" stroke-linecap="round" opacity="0.3">
+    <path d="M 76 190 A 196 196 0 0 0 76 310" stroke-width="6" />
+    <path d="M 54 212 A 224 224 0 0 0 54 288" stroke-width="5" opacity="0.55" />
+    <path d="M 436 190 A 196 196 0 0 1 436 310" stroke-width="6" />
+    <path d="M 458 212 A 224 224 0 0 1 458 288" stroke-width="5" opacity="0.55" />
+  </g>
+
+  <!-- Smoothly Rounded Classic Guitar Pick Silhouette -->
+  <path
+    d="M 256 68
+       C 356 68, 422 120, 422 198
+       C 422 292, 342 396, 282 434
+       Q 256 450, 230 434
+       C 170 396, 90 292, 90 198
+       C 90 120, 156 68, 256 68 Z"
+    fill="url(#pickGrad)"
+    filter="url(#pickShadow)"
+  />
+
+  <!-- Inner refined gold-dark bevel on pick -->
+  <path
+    d="M 256 82
+       C 346 82, 408 128, 408 198
+       C 408 284, 334 382, 278 418
+       Q 256 432, 234 418
+       C 178 382, 104 284, 104 198
+       C 104 128, 166 82, 256 82 Z"
+    fill="none"
+    stroke="#09090b"
+    stroke-opacity="0.22"
+    stroke-width="4"
+  />
+
+  <!-- Carved Obsidian Guitar Headstock + 3x3 Tuning Pegs -->
+  <g fill="#09090b">
+    <!-- Left tuning pegs -->
+    <rect x="200" y="109" width="24" height="8" rx="4" />
+    <rect x="198" y="124" width="26" height="8" rx="4" />
+    <rect x="201" y="139" width="23" height="8" rx="4" />
+    <!-- Right tuning pegs -->
+    <rect x="288" y="109" width="24" height="8" rx="4" />
+    <rect x="288" y="124" width="26" height="8" rx="4" />
+    <rect x="288" y="139" width="23" height="8" rx="4" />
+
+    <!-- Sculpted Headstock Crown -->
+    <path d="M 226 102 C 236 96, 276 96, 286 102 L 282 156 L 230 156 Z" />
+
+    <!-- Guitar Neck / Fretboard -->
+    <rect x="236" y="152" width="40" height="106" rx="4" />
+
+    <!-- Rosette Outer Ring (cutout depth) -->
+    <circle cx="256" cy="300" r="76" fill="none" stroke="#09090b" stroke-width="8" stroke-opacity="0.22" />
+
+    <!-- Classic Acoustic Soundhole -->
+    <circle cx="256" cy="300" r="58" />
+
+    <!-- Guitar Bridge Saddle -->
+    <rect x="210" y="374" width="92" height="16" rx="8" />
+  </g>
+
+  <!-- Crisp Golden Fret Bars & Inlays on Neck -->
+  <g stroke="#fbbf24" stroke-linecap="round">
+    <line x1="238" y1="176" x2="274" y2="176" stroke-width="3.5" opacity="0.85" />
+    <line x1="238" y1="202" x2="274" y2="202" stroke-width="3.5" opacity="0.85" />
+    <line x1="238" y1="228" x2="274" y2="228" stroke-width="3.5" opacity="0.85" />
+  </g>
+  <!-- Mother-of-pearl style inlay dots -->
+  <circle cx="256" cy="189" r="3.5" fill="#fef3c7" />
+  <circle cx="256" cy="215" r="3.5" fill="#fef3c7" />
+
+  <!-- Golden Rosette Accent Ring inside Soundhole -->
+  <circle cx="256" cy="300" r="64" fill="none" stroke="#fef3c7" stroke-width="3" opacity="0.72" />
+
+  <!-- Acoustic Bridge Saddle Highlight -->
+  <rect x="224" y="380" width="64" height="4.5" rx="2.25" fill="#fef3c7" opacity="0.92" />
+
+  <!-- Three Luminous Guitar Strings running Headstock -> Bridge -->
+  <g stroke="url(#stringGrad)" stroke-linecap="round">
+    <line x1="244" y1="112" x2="244" y2="380" stroke-width="4.5" />
+    <line x1="256" y1="108" x2="256" y2="380" stroke-width="5" />
+    <line x1="268" y1="112" x2="268" y2="380" stroke-width="4.5" />
+  </g>
+
+  <!-- Headstock Tuning Post Rivets -->
+  <g fill="#fbbf24">
+    <circle cx="236" cy="116" r="2.8" />
+    <circle cx="236" cy="130" r="2.8" />
+    <circle cx="236" cy="144" r="2.8" />
+    <circle cx="276" cy="116" r="2.8" />
+    <circle cx="276" cy="130" r="2.8" />
+    <circle cx="276" cy="144" r="2.8" />
+  </g>
+</svg>

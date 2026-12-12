@@ -3,9 +3,36 @@
 import React from 'react';
 import { useStore } from '@/context/StoreContext';
 import { Video, FileText, Headphones, Lock, RefreshCw, ShoppingBag } from 'lucide-react';
+import { HomepageSection } from '@/lib/types';
+import { RichCmsText } from '@/components/shared/RichCmsText';
+import {
+  getCmsFontClass,
+  getCmsAlignClass,
+  getCmsTitleScaleClass,
+} from '@/lib/cmsFormatting';
 
-export const WhyUsSection: React.FC = () => {
-  const { adminName } = useStore();
+export const WhyUsSection: React.FC<{ data?: HomepageSection }> = ({ data }) => {
+  const { adminName, cmsSections } = useStore();
+  const sectionData = data || cmsSections.find((s) => s.id === 'sec-why');
+  const style = sectionData?.style;
+  const titleFontClass = getCmsFontClass(style?.titleFont);
+  const bodyFontClass = getCmsFontClass(style?.bodyFont);
+  const alignClass = getCmsAlignClass(style?.textAlign, 'center');
+  const titleScaleClass = getCmsTitleScaleClass(style?.titleScale, 'section');
+  const defaultHighlight = style?.highlightColor || 'amber';
+
+  const rawSubtitle = sectionData?.subtitle || 'Platform Benefits';
+  const rawTitle = sectionData?.title || 'Why Learn With ==[gradient]Guitart?==';
+  const rawContent =
+    sectionData?.content ||
+    "Designed specifically for Bangladesh's music community with local payment integration & premium learning tools.";
+
+  const headerPosClass =
+    style?.textAlign === 'left'
+      ? ''
+      : style?.textAlign === 'right'
+      ? 'ml-auto'
+      : 'mx-auto';
 
   const features = [
     {
@@ -43,15 +70,27 @@ export const WhyUsSection: React.FC = () => {
   return (
     <section className="py-24 bg-gradient-to-b from-zinc-950 via-zinc-900/40 to-zinc-950 border-b border-zinc-800/80">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center space-y-4 max-w-3xl mx-auto mb-16">
+        <div className={`${alignClass} space-y-4 max-w-3xl ${headerPosClass} mb-16`}>
           <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-widest px-3 py-1 rounded-md bg-amber-500/10 border border-amber-500/20">
-            Platform Benefits
+            <RichCmsText
+              text={rawSubtitle}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
           </div>
-          <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-            Why Learn With <span className="text-amber-400">Guitart?</span>
+          <h2 className={`${titleScaleClass} ${titleFontClass} font-extrabold text-white tracking-tight`}>
+            <RichCmsText
+              text={rawTitle}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
           </h2>
-          <p className="text-zinc-400 text-base">
-            Designed specifically for Bangladesh's music community with local payment integration & premium learning tools.
+          <p className={`text-zinc-400 text-base whitespace-pre-line ${bodyFontClass}`}>
+            <RichCmsText
+              text={rawContent}
+              defaultHighlight={defaultHighlight}
+              replaceAdminName={adminName}
+            />
           </p>
         </div>
 

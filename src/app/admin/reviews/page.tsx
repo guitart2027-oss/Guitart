@@ -4,6 +4,7 @@ import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
+import { UserAvatar } from '@/components/shared/SafeMedia';
 import {
   Star,
   Trash2,
@@ -238,13 +239,10 @@ export default function AdminReviewsPage() {
                 {/* Author Info & Date */}
                 <div className="pt-4 border-t border-zinc-800/80 space-y-2">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={
-                        rev.avatar ||
-                        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'
-                      }
-                      alt={rev.name}
-                      className="w-10 h-10 rounded-full object-cover border-2 border-amber-500/40 shadow-sm"
+                    <UserAvatar
+                      src={rev.avatar}
+                      name={rev.name}
+                      className="w-10 h-10 rounded-full border-2 border-amber-500/40 shadow-sm"
                     />
                     <div className="min-w-0 flex-1">
                       <h4 className="text-xs font-bold text-white flex items-center gap-1 truncate">
