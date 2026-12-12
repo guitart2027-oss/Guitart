@@ -194,16 +194,34 @@ export async function POST(req: NextRequest) {
 
       const userEmail = (normalizedEmail || doc.email || '').toLowerCase().trim();
       if (userEmail) {
-        await User.updateOne(
-          { email: userEmail },
-          {
-            $set: {
-              password: trimmedPassword,
-              googleAuthDisabled: true,
-              updatedAt: new Date(),
-            },
-          }
-        );
+        const adminEmails = [
+          (process.env.ADMIN_EMAIL || '').toLowerCase().trim(),
+          (process.env.ADMIN_DEFAULT_EMAIL || '').toLowerCase().trim(),
+          (process.env.NEXT_PUBLIC_ADMIN_EMAIL || '').toLowerCase().trim(),
+        ].filter(Boolean);
+
+        const existingUser = await User.findOne({ email: userEmail });
+        if (existingUser) {
+          existingUser.password = trimmedPassword;
+          existingUser.googleAuthDisabled = true;
+          await existingUser.save();
+        } else if (adminEmails.includes(userEmail)) {
+          await User.create({
+            firebaseUid: `admin-${Date.now()}`,
+            email: userEmail,
+            password: trimmedPassword,
+            fullName: userEmail.split('@')[0],
+            role: 'admin',
+            mobile: '',
+            dateOfBirth: '',
+            level: 'Advanced',
+            levelLocked: true,
+            googleAuthDisabled: true,
+            registrationDate: new Date().toISOString().split('T')[0],
+            status: 'Active',
+            avatarUrl: '',
+          });
+        }
       }
 
       return NextResponse.json({

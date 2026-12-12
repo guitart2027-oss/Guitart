@@ -82,8 +82,10 @@ export default function AdminSettingsPage() {
   const [showUrlInput, setShowUrlInput] = useState(false);
 
   // Password States
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -272,6 +274,50 @@ export default function AdminSettingsPage() {
       setProfileError(err?.message || 'Error updating profile.');
     } finally {
       setIsSavingProfile(false);
+    }
+  };
+
+  // Directly Update Admin Password (verified against MongoDB)
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordSuccess('');
+    setPasswordError('');
+
+    if (!currentPassword.trim()) {
+      setPasswordError('Please enter your current password.');
+      return;
+    }
+    if (newPassword.trim().length < 6) {
+      setPasswordError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      setPasswordError('New password and confirmation do not match.');
+      return;
+    }
+    if (newPassword.trim() === currentPassword.trim()) {
+      setPasswordError('New password must be different from your current password.');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await updateUserPassword(currentPassword.trim(), newPassword.trim());
+      if (res.success) {
+        setPasswordSuccess(
+          'Administrator password updated successfully! Use your new password next time you sign in.'
+        );
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setTimeout(() => setPasswordSuccess(''), 6000);
+      } else {
+        setPasswordError(res.error || 'Failed to update administrator password.');
+      }
+    } catch (err: any) {
+      setPasswordError(err?.message || 'Error updating administrator password.');
+    } finally {
+      setIsUpdatingPassword(false);
     }
   };
 
@@ -633,78 +679,211 @@ export default function AdminSettingsPage() {
               </div>
             </form>
 
-            {/* Admin Password & Security (Secure Link System) */}
+            {/* Admin Password & Security (Direct Update + Email Reset Link) */}
             <div className="p-6 sm:p-8 rounded-3xl bg-zinc-900 border border-zinc-800 space-y-6 shadow-xl relative overflow-hidden">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400">
                     <KeyRound className="w-5 h-5" />
                   </div>
                   <div>
                     <h2 className="text-lg font-bold text-white">Administrator Password Security</h2>
-                    <p className="text-xs text-zinc-400">Manage credentials via secure password reset link</p>
+                    <p className="text-xs text-zinc-400">
+                      Update your admin login password directly or reset via email verification link
+                    </p>
                   </div>
                 </div>
 
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Single-Use Link</span>
+                  <span>MongoDB Synced</span>
                 </div>
               </div>
 
-              {adminResetSuccess && (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-                  <span>{adminResetSuccess}</span>
-                </div>
-              )}
+              {/* Direct Password Update Form */}
+              <form onSubmit={handleUpdatePassword} className="space-y-4 text-xs">
+                {passwordSuccess && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                    <span>{passwordSuccess}</span>
+                  </div>
+                )}
 
-              {adminResetError && (
-                <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>{adminResetError}</span>
-                </div>
-              )}
+                {passwordError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>{passwordError}</span>
+                  </div>
+                )}
 
-              <div className="space-y-4 text-xs">
-                <div className="p-4 rounded-2xl bg-zinc-950/80 border border-zinc-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-zinc-400 font-medium">Administrator Account Email:</span>
-                    <span className="font-mono font-bold text-white bg-zinc-900 px-3 py-1 rounded-lg border border-zinc-800">
-                      {currentUser?.email || 'admin@guitart.com'}
-                    </span>
+                <div className="space-y-1.5">
+                  <label className="block text-zinc-300 font-mono font-bold uppercase tracking-wider">
+                    Current Password <span className="text-amber-400">*</span>
+                  </label>
+                  <div className="relative group">
+                    <Lock className="w-4 h-4 text-zinc-400 group-focus-within:text-amber-400 absolute left-3.5 top-3.5 transition-colors" />
+                    <input
+                      type={showCurrentPassword ? 'text' : 'password'}
+                      value={currentPassword}
+                      onChange={(e) => {
+                        setCurrentPassword(e.target.value);
+                        if (passwordError) setPasswordError('');
+                      }}
+                      placeholder="Enter your current admin password"
+                      autoComplete="current-password"
+                      className="w-full pl-10 pr-11 py-3 rounded-xl bg-zinc-950/90 border border-zinc-700/80 text-white font-medium text-sm focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25 transition shadow-inner"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPassword((v) => !v)}
+                      className="absolute right-3 top-3 p-1 text-zinc-400 hover:text-amber-400 transition cursor-pointer"
+                      aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+                    >
+                      {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-zinc-300 font-mono font-bold uppercase tracking-wider">
+                      New Password <span className="text-amber-400">*</span>
+                    </label>
+                    <div className="relative group">
+                      <KeyRound className="w-4 h-4 text-zinc-400 group-focus-within:text-amber-400 absolute left-3.5 top-3.5 transition-colors" />
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value);
+                          if (passwordError) setPasswordError('');
+                        }}
+                        placeholder="At least 6 characters"
+                        autoComplete="new-password"
+                        minLength={6}
+                        className="w-full pl-10 pr-11 py-3 rounded-xl bg-zinc-950/90 border border-zinc-700/80 text-white font-medium text-sm focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25 transition shadow-inner"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((v) => !v)}
+                        className="absolute right-3 top-3 p-1 text-zinc-400 hover:text-amber-400 transition cursor-pointer"
+                        aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                      >
+                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
 
-                  <p className="text-zinc-400 leading-relaxed text-[11px]">
-                    To maintain the highest security standard for the Guitart academy platform, administrator passwords are reset through single-use encrypted verification links dispatched via secure Gmail SMTP to your registered email inbox.
-                  </p>
+                  <div className="space-y-1.5">
+                    <label className="block text-zinc-300 font-mono font-bold uppercase tracking-wider">
+                      Confirm New Password <span className="text-amber-400">*</span>
+                    </label>
+                    <div className="relative group">
+                      <Lock className="w-4 h-4 text-zinc-400 group-focus-within:text-amber-400 absolute left-3.5 top-3.5 transition-colors" />
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          if (passwordError) setPasswordError('');
+                        }}
+                        placeholder="Re-enter new password"
+                        autoComplete="new-password"
+                        minLength={6}
+                        className="w-full pl-10 pr-11 py-3 rounded-xl bg-zinc-950/90 border border-zinc-700/80 text-white font-medium text-sm focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/25 transition shadow-inner"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        className="absolute right-3 top-3 p-1 text-zinc-400 hover:text-amber-400 transition cursor-pointer"
+                        aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                      >
+                        {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    {confirmPassword && newPassword !== confirmPassword && (
+                      <p className="text-[11px] text-rose-400 font-medium">
+                        Passwords do not match yet.
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              <div className="pt-4 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-4">
-                <div className="text-[11px] text-zinc-500 font-mono flex items-center gap-2">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Encrypted 24-byte cryptographic tokenization</span>
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[11px] text-zinc-500 font-mono">
+                    Account: <strong className="text-zinc-300">{currentUser?.email || 'admin@guitart.com'}</strong>
+                  </span>
+
+                  <button
+                    type="submit"
+                    disabled={isUpdatingPassword}
+                    className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-black text-xs transition shadow-lg shadow-amber-950/50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isUpdatingPassword ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Updating Password...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-4 h-4" />
+                        <span>Update Admin Password</span>
+                      </>
+                    )}
+                  </button>
                 </div>
+              </form>
 
-                <button
-                  type="button"
-                  onClick={handleGenerateAdminResetLink}
-                  disabled={isGeneratingResetLink}
-                  className="px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-extrabold text-xs transition shadow-lg shadow-amber-950/50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {isGeneratingResetLink ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Sending Email...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mail className="w-4 h-4" />
-                      <span>Send Password Reset Email</span>
-                    </>
-                  )}
-                </button>
+              {/* Secondary Fallback: Password Reset Link via Email */}
+              <div className="pt-5 border-t border-zinc-800 space-y-4">
+                {adminResetSuccess && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                    <span>{adminResetSuccess}</span>
+                  </div>
+                )}
+
+                {adminResetError && (
+                  <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center gap-2 animate-fade-in">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>{adminResetError}</span>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-2xl bg-zinc-950/80 border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-bold text-white flex items-center gap-2">
+                      <Mail className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Forgot Current Password? Reset via Email Link</span>
+                    </h3>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      Send a single-use encrypted verification link (10-minute expiry) to{' '}
+                      <span className="font-mono text-zinc-200">{currentUser?.email || 'admin@guitart.com'}</span>.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleGenerateAdminResetLink}
+                    disabled={isGeneratingResetLink}
+                    className="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-amber-300 font-bold text-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {isGeneratingResetLink ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Sending...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Send Reset Email</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

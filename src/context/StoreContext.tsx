@@ -1597,30 +1597,58 @@ export const StoreProvider: React.FC<{
   };
 
   const updateUserPassword = async (
-    _currentPassword?: string,
+    currentPassword?: string,
     newPassword?: string
   ): Promise<{ success: boolean; error?: string }> => {
-    if (!newPassword || newPassword.length < 6) {
+    const active = currentUserRef.current;
+    if (!active) {
+      return { success: false, error: 'You must be signed in to update your password.' };
+    }
+    if (!currentPassword || !currentPassword.trim()) {
+      return { success: false, error: 'Please enter your current password.' };
+    }
+    if (!newPassword || newPassword.trim().length < 6) {
       return { success: false, error: 'New password must be at least 6 characters.' };
     }
-
-    if (isFirebaseConfigured() && auth && auth.currentUser) {
-      try {
-        const { changeFirebasePassword } = await import('@/lib/firebase');
-        await changeFirebasePassword(newPassword);
-      } catch (err: any) {
-        if (err.code === 'auth/requires-recent-login') {
-          return {
-            success: false,
-            error: 'For security, please sign out and sign in again before changing password.',
-          };
-        }
-        return { success: false, error: err?.message || 'Failed to update password.' };
-      }
+    if (newPassword.trim() === currentPassword.trim()) {
+      return { success: false, error: 'New password must be different from your current password.' };
     }
 
-    addToast('Password updated successfully! 🔒', 'success');
-    return { success: true };
+    try {
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: active.id,
+          email: active.email,
+          currentPassword: currentPassword.trim(),
+          newPassword: newPassword.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const errMsg = data?.error || 'Failed to update password.';
+        addToast(errMsg, 'error');
+        return { success: false, error: errMsg };
+      }
+
+      // Best-effort sync to Firebase Auth if signed into Firebase directly
+      if (isFirebaseConfigured() && auth && auth.currentUser) {
+        try {
+          const { changeFirebasePassword } = await import('@/lib/firebase');
+          await changeFirebasePassword(newPassword.trim());
+        } catch (fbErr: any) {
+          console.warn('Firebase password sync notice:', fbErr?.code || fbErr);
+        }
+      }
+
+      addToast('Password updated and synced to database! 🔒', 'success');
+      return { success: true };
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to update password.';
+      addToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
   };
 
   const approveUser = async (studentId: string): Promise<{ success: boolean; error?: string }> => {
