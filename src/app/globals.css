@@ -156,3 +156,27 @@ body {
   color: #f59e0b;
   border-bottom: 2px solid #f59e0b;
 }
+
+/* Protected lesson content anti-capture, mobile long-press & anti-print rules */
+.protected-lesson-surface,
+.protected-video-container {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+  -webkit-user-drag: none;
+}
+
+.protected-video-container video,
+.protected-video-container img {
+  -webkit-touch-callout: none !important;
+  -webkit-user-drag: none;
+}
+
+@media print {
+  .protected-lesson-surface,
+  .protected-video-container {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+}

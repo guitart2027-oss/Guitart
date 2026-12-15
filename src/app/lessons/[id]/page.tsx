@@ -6,6 +6,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useStore } from '@/context/StoreContext';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { ProfileCompletionGate } from '@/components/shared/ProfileCompletionGate';
+import { ProtectedLessonPlayer } from '@/components/shared/ProtectedLessonPlayer';
+import { LessonCaptureGuard } from '@/components/shared/LessonCaptureGuard';
 import {
   Play,
   Pause,
@@ -22,7 +24,6 @@ import {
   Loader2,
 } from 'lucide-react';
 import {
-  formatYouTubeEmbedUrl,
   formatGoogleDriveAudioUrl,
   formatGoogleDriveDownloadUrl,
   getStudentProfileCompletion,
@@ -34,7 +35,7 @@ export default function PublicLessonDetailPage() {
   const router = useRouter();
   const lessonId = params.id as string;
 
-  const { lessons, users, lessonAccess, currentUser, adminName, isDataLoading } = useStore();
+  const { lessons, users, lessonAccess, currentUser, adminName, isDataLoading, addToast } = useStore();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -171,11 +172,14 @@ export default function PublicLessonDetailPage() {
   const hasTab = hasTabFile || hasTabText;
   const hasNotes = Boolean(lesson.instructorNotes && lesson.instructorNotes.trim().length > 0);
 
-  const embedUrl = hasVideo && lesson.videoUrl ? formatYouTubeEmbedUrl(lesson.videoUrl) : '';
   const downloadUrl = hasTabFile && lesson.tabFileUrl ? formatGoogleDriveDownloadUrl(lesson.tabFileUrl) : '';
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans pt-28 pb-16">
+    <LessonCaptureGuard
+      enabled={currentUser?.role !== 'admin'}
+      fallbackEmail="guest-preview@guitart.academy"
+    >
+      <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans pt-28 pb-16">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         {/* Masterclass Header */}
         <div className="space-y-3">
@@ -208,23 +212,24 @@ export default function PublicLessonDetailPage() {
           </p>
         </div>
 
-        {/* Video Masterclass Player — Only rendered if videoUrl is provided */}
-        {hasVideo && embedUrl && (
+        {/* Protected Video Masterclass Player — Anti-Capture Shield + Student Email Watermark */}
+        {hasVideo && (
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-wider">
               <Video className="w-4 h-4" />
               <span>High Definition Masterclass Video</span>
             </div>
 
-            <div className="relative aspect-video rounded-3xl overflow-hidden bg-zinc-950 border border-zinc-800 shadow-2xl">
-              <iframe
-                src={embedUrl}
-                title={lesson.title}
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-              />
-            </div>
+            <ProtectedLessonPlayer
+              videoUrl={lesson.videoUrl}
+              title={lesson.title}
+              lessonId={lesson.id}
+              studentEmail={currentUser?.email || 'guest-preview@guitart.academy'}
+              studentName={currentUser?.fullName}
+              enforceProtection={currentUser?.role !== 'admin'}
+              guardedByParent={true}
+              onSecurityAlert={(msg) => addToast(msg, 'error')}
+            />
           </div>
         )}
 
@@ -401,5 +406,6 @@ export default function PublicLessonDetailPage() {
         )}
       </div>
     </div>
+    </LessonCaptureGuard>
   );
 }

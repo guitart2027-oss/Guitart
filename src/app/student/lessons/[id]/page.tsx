@@ -7,6 +7,7 @@ import { useStore } from '@/context/StoreContext';
 import { DashboardHeader } from '@/components/shared/DashboardHeader';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { ProfileCompletionGate } from '@/components/shared/ProfileCompletionGate';
+import { ProtectedLessonPlayer } from '@/components/shared/ProtectedLessonPlayer';
 import {
   Play,
   Pause,
@@ -26,7 +27,6 @@ import {
   Loader2,
 } from 'lucide-react';
 import {
-  formatYouTubeEmbedUrl,
   formatGoogleDriveAudioUrl,
   formatGoogleDriveDownloadUrl,
   getStudentProfileCompletion,
@@ -335,7 +335,7 @@ export default function StudentLessonDetailPage() {
           </div>
         </div>
 
-        {/* Video Player Section — Only rendered if videoUrl is provided */}
+        {/* Protected Video Player Section — Anti-Capture Shield + Forensic Student Email Watermark */}
         {hasVideo && (
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-400 uppercase tracking-wider">
@@ -343,15 +343,16 @@ export default function StudentLessonDetailPage() {
               <span>High Definition Masterclass Breakdown</span>
             </div>
 
-            <div className="aspect-video rounded-3xl overflow-hidden bg-zinc-950 border border-zinc-800 shadow-2xl relative gold-border-glow">
-              <iframe
-                className="w-full h-full"
-                src={`${formatYouTubeEmbedUrl(lesson.videoUrl)}?autoplay=0`}
-                title={lesson.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-            </div>
+            <ProtectedLessonPlayer
+              videoUrl={lesson.videoUrl}
+              title={lesson.title}
+              lessonId={lesson.id}
+              studentEmail={currentUser?.email}
+              studentName={currentUser?.fullName}
+              enforceProtection={currentUser?.role !== 'admin'}
+              guardedByParent={true}
+              onSecurityAlert={(msg) => addToast(msg, 'error')}
+            />
           </div>
         )}
 
@@ -446,7 +447,7 @@ export default function StudentLessonDetailPage() {
 
                 {/* TAB ASCII Container */}
                 {hasTabText ? (
-                  <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-xs text-amber-300 overflow-x-auto whitespace-pre leading-relaxed select-all">
+                  <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-xs text-amber-300 overflow-x-auto whitespace-pre leading-relaxed select-none">
                     {lesson.tabPreviewText}
                   </div>
                 ) : (
