@@ -24,32 +24,6 @@ interface ProtectedLessonPlayerProps {
   onSecurityAlert?: (message: string) => void;
 }
 
-interface WatermarkPosition {
-  top: string;
-  left: string;
-}
-
-const DESKTOP_SAFE_POSITIONS: WatermarkPosition[] = [
-  { top: '14%', left: '8%' },
-  { top: '18%', left: '50%' },
-  { top: '42%', left: '26%' },
-  { top: '62%', left: '10%' },
-  { top: '58%', left: '48%' },
-  { top: '34%', left: '54%' },
-  { top: '70%', left: '30%' },
-  { top: '24%', left: '28%' },
-];
-
-// Mobile-clamped safe coordinates so the full student email never clips off narrow portrait viewports
-const MOBILE_SAFE_POSITIONS: WatermarkPosition[] = [
-  { top: '16%', left: '5%' },
-  { top: '24%', left: '16%' },
-  { top: '42%', left: '8%' },
-  { top: '56%', left: '14%' },
-  { top: '66%', left: '6%' },
-  { top: '32%', left: '12%' },
-];
-
 function isDirectVideoFile(url: string): boolean {
   const lower = url.toLowerCase();
   return /\.(mp4|webm|ogg|mov)(\?|$)/i.test(lower) || lower.includes('/video/upload/');
@@ -98,8 +72,6 @@ export const ProtectedLessonPlayer: React.FC<ProtectedLessonPlayerProps> = ({
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [shieldMode, setShieldMode] = useState<'none' | 'focus-lost' | 'blocked' | 'tampered'>('none');
   const [shieldReason, setShieldReason] = useState('');
-  const [posIndex, setPosIndex] = useState(0);
-  const [clockStamp, setClockStamp] = useState('');
   const [watermarkNonce, setWatermarkNonce] = useState(0);
 
   const isFullscreen = isNativeFullscreen || isPseudoFullscreen;
@@ -114,10 +86,6 @@ export const ProtectedLessonPlayer: React.FC<ProtectedLessonPlayerProps> = ({
   }, []);
 
   const watermarkEmail = (studentEmail || '').trim().toLowerCase() || 'protected@guitart.academy';
-  const sessionTrace = useMemo(() => {
-    const cleanId = (lessonId || 'L00').slice(-4).toUpperCase();
-    return `GT-${cleanId}`;
-  }, [lessonId]);
 
   const directVideo = useMemo(() => isDirectVideoFile(videoUrl), [videoUrl]);
   const embedSrc = useMemo(() => buildProtectedEmbedUrl(videoUrl), [videoUrl]);
@@ -151,28 +119,6 @@ export const ProtectedLessonPlayer: React.FC<ProtectedLessonPlayerProps> = ({
     },
     [enforceProtection, notifyAlert]
   );
-
-  // Move primary forensic watermark smoothly every 5.5s + live timestamp
-  useEffect(() => {
-    const updateClock = () => {
-      const now = new Date();
-      setClockStamp(
-        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-      );
-    };
-    updateClock();
-
-    const interval = window.setInterval(() => {
-      const poolLen = window.innerWidth < 640 ? MOBILE_SAFE_POSITIONS.length : DESKTOP_SAFE_POSITIONS.length;
-      setPosIndex((prev) => {
-        const next = (prev + 1 + Math.floor(Math.random() * 2)) % poolLen;
-        return next === prev ? (prev + 1) % poolLen : next;
-      });
-      updateClock();
-    }, 5500);
-
-    return () => window.clearInterval(interval);
-  }, []);
 
   // Track container native fullscreen + iOS/mobile pseudo-fullscreen body scroll lock
   useEffect(() => {
@@ -542,8 +488,6 @@ export const ProtectedLessonPlayer: React.FC<ProtectedLessonPlayerProps> = ({
     setWatermarkNonce((n) => n + 1);
   };
 
-  const positionPool = isMobileViewport ? MOBILE_SAFE_POSITIONS : DESKTOP_SAFE_POSITIONS;
-  const activePos = positionPool[posIndex % positionPool.length] || positionPool[0];
   const isShielded = shieldMode !== 'none';
   const hideMediaCompletely = shieldMode === 'blocked' || shieldMode === 'tampered';
 
@@ -651,25 +595,7 @@ export const ProtectedLessonPlayer: React.FC<ProtectedLessonPlayerProps> = ({
             ))}
           </div>
 
-          {/* Layer 2: Dynamic moving forensic email trace pill (mobile-clamped) */}
-          <div
-            style={{
-              top: activePos.top,
-              left: activePos.left,
-            }}
-            className="absolute max-w-[88%] transition-all duration-1000 ease-in-out px-2.5 sm:px-3 py-1 rounded-lg bg-zinc-950/60 border border-amber-400/30 backdrop-blur-[2px] shadow-[0_2px_10px_rgba(0,0,0,0.65)]"
-          >
-            <div className="flex items-center gap-1.5 sm:gap-2 font-mono text-[10px] sm:text-xs font-bold text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] truncate">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400/90 shrink-0" />
-              <span className="truncate">{watermarkEmail}</span>
-              <span className="text-amber-300/75 hidden sm:inline shrink-0">
-                • {sessionTrace}
-                {clockStamp ? ` • ${clockStamp}` : ''}
-              </span>
-            </div>
-          </div>
-
-          {/* Layer 3: Subtle persistent corner forensic stamp */}
+          {/* Layer 2: Subtle persistent corner forensic stamp */}
           <div className="absolute bottom-11 sm:bottom-12 right-2.5 sm:right-3 max-w-[75%] truncate px-2 sm:px-2.5 py-0.5 rounded bg-black/50 font-mono text-[9px] sm:text-[10px] font-semibold text-white/65 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
             {studentName ? `${studentName} • ` : ''}
             {watermarkEmail}
